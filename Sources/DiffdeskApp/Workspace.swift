@@ -1,0 +1,516 @@
+import DiffdeskCore
+import DiffdeskDesign
+import SwiftUI
+
+@MainActor @Observable
+final class Workspace {
+    static let defaultSize = 8.0
+    var textSize = (UserDefaults.standard.object(forKey: "workspaceTextSize") as? Double ?? 10) * Workspace.defaultSize / 10 {
+        didSet { UserDefaults.standard.set(textSize * 10 / Workspace.defaultSize, forKey: "workspaceTextSize") }
+    }
+
+    func scaled(_ points: Double) -> Double { points * textSize / 10 }
+
+    func zoom(by delta: Double) {
+        textSize = min(22, max(6, textSize + delta))
+    }
+
+    var tabs: [Review]
+    var current: Review { didSet { updateStack() } }
+    var sidebar = false
+    var back: [Review] = []
+    var forward: [Review] = []
+    var inspector = false
+    var palette: PaletteMode?
+    var filter = "To review"
+    var inbox: [Pull] = []
+    var requests = ReviewQueue(direct: [], combined: []) {
+        didSet {
+            loadStatuses(requests.direct + requests.teams)
+            prefetch()
+        }
+    }
+    /// Open pull requests you created, once that list has loaded.
+    var createdCount: Int?
+    var statuses: [String: PullStatus] = [:]
+
+    /// GitHub reports "review required" for every unreviewed PR, so that alone is not "in review".
+    func group(_ pull: Pull) -> String {
+        let base = pull.group
+        guard base == "In review" || base == "Open" else { return base }
+        let decided = pull.reviewDecision == "APPROVED" || pull.reviewDecision == "CHANGES_REQUESTED"
+        return decided || statuses[pull.url]?.reviewed == true ? "In review" : "Open"
+    }
+    /// Cached lists reuse cached statuses, unless a pull request has none yet.
+    private func show(_ list: [Pull], mode: String, cached: Bool) {
+        inbox = list
+        if mode == "Created" { createdCount = list.filter { $0.state == "OPEN" }.count }
+        if !cached || list.contains(where: { $0.state == "OPEN" && statuses[$0.url] == nil }) { loadStatuses(list) }
+        prefetch()
+    }
+    private func loadStatuses(_ pulls: [Pull]) {
+        let remote = remote
+        Task {
+            guard let found = try? await Task.detached(operation: { try remote.statuses(pulls) }).value,
+                  !found.isEmpty else { return }
+            statuses.merge(found) { $1 }
+            cache?.save(statuses, as: "statuses")
+        }
+    }
+    private var candidates: [Pull] = [] { didSet { updateStack() } }
+    private var stackDate: Date?
+    var stackError: String?
+    var loadingStack = false
+    private(set) var stack: [Pull] = []
+    private func updateStack() {
+        stack = current.session.source.pull.map { Remote.stack($0, among: candidates) } ?? []
+        prefetch()
+    }
+
+    /// Pull requests prepared in the background, by URL, so opening one skips GitHub and Git.
+    private(set) var prepared: [String: Remote.Prepared] = [:]
+    private var prefetching: Task<Void, Never>?
+    private var preparing: Set<String> = []
+
+    /// Prepares the pull requests you are most likely to open next: the current stack, reviews
+    /// requested from you, the loaded list, then team requests.
+    func prefetch() {
+        prefetching?.cancel()
+        var seen = Set(tabs.compactMap { $0.session.source.pull?.url })
+        let queue = (stack + requests.direct + inbox.filter { !$0.isDraft } + requests.teams).filter {
+            $0.state == "OPEN" && seen.insert($0.url).inserted && !preparing.contains($0.url)
+                && prepared[$0.url]?.source.pull?.updatedAt != $0.updatedAt
+        }.prefix(30)
+        guard !queue.isEmpty else { return }
+        let remote = remote, cache = cache
+        prefetching = Task {
+            for pull in queue {
+                guard !Task.isCancelled else { return }
+                // A restart must not prepare the same pull request twice.
+                guard preparing.insert(pull.url).inserted else { continue }
+                defer { preparing.remove(pull.url) }
+                let ready = await Task.detached(priority: .utility) { () -> Remote.Prepared? in
+                    guard let ready = try? remote.prepare(pull.number, listing: pull, cache: cache) else { return nil }
+                    // Warm the thread cache too, so comments are there when the review opens.
+                    if let cache, let fresh = ready.source.pull, let head = fresh.headRefOid, let threads = try? remote.threads(fresh) {
+                        cache.save(threads, as: "threads-\(fresh.number)-\(head)")
+                    }
+                    return ready
+                }.value
+                if let ready { prepared[pull.url] = ready }
+            }
+        }
+    }
+    func loadStack(force: Bool = false) async {
+        guard let pull = current.session.source.pull, !loadingStack else { return }
+        let key = "stack-candidates-v2"
+        if stackDate == nil, let saved: [Pull] = cache?.read(key) {
+            candidates = saved
+            stackDate = cache?.timestamp(key)
+        }
+        if !force, let stackDate, -stackDate.timeIntervalSinceNow < 120 { return }
+        loadingStack = true
+        stackError = nil
+        defer { loadingStack = false }
+        let remote = remote
+        do {
+            let list = try await Task.detached { try remote.stackCandidates(pull.repo) }.value
+            candidates = list
+            stackDate = Date()
+            cache?.save(list, as: key)
+        } catch {
+            stackError = error.localizedDescription
+        }
+    }
+    var branches: [String] = []
+    var loading = false
+    private var opening = false
+    var showOpening = false
+    private var cache: ReviewCache?
+    private var queueDate: Date?
+    var failure: String?
+    let remote: Remote
+
+    init(_ review: Review) {
+        tabs = [review]
+        current = review
+        inspector = review.session.source.pull != nil
+        remote = Remote(review.source.repoRoot ?? FileManager.default.currentDirectoryPath)
+        updateStack()
+        cache = review.cache
+        statuses = cache?.read("statuses") ?? [:]
+        if let saved: [Pull] = cache?.read("Created") { createdCount = saved.filter { $0.state == "OPEN" }.count }
+        if let saved: ReviewQueue = cache?.read(filter) {
+            requests = saved
+            queueDate = cache?.timestamp(filter)
+        }
+        prefetch()
+    }
+    func visit(_ tab: Review) {
+        guard tab !== current else { return }
+        back.append(current)
+        forward.removeAll()
+        current = tab
+    }
+    func navigate(backwards: Bool) {
+        if backwards, let tab = back.popLast() {
+            forward.append(current)
+            current = tab
+        } else if !backwards, let tab = forward.popLast() {
+            back.append(current)
+            current = tab
+        }
+    }
+    func refresh(force: Bool = false) async {
+        let mode = filter, remote = remote
+        failure = nil
+        loading = false
+        if cache == nil {
+            cache = await Task.detached { ReviewCache(root: remote.root) }.value
+            guard !Task.isCancelled, filter == mode else { return }
+            if statuses.isEmpty { statuses = cache?.read("statuses") ?? [:] }
+        }
+        if mode == "To review" {
+            if queueDate == nil, let saved: ReviewQueue = cache?.read(mode) {
+                requests = saved
+                queueDate = cache?.timestamp(mode)
+            }
+            if !force, let date = queueDate, -date.timeIntervalSinceNow < 120 { return }
+            loading = force || queueDate == nil
+        } else if ["Created", "All"].contains(mode) {
+            let saved: [Pull]? = cache?.read(mode)
+            if !force, let saved, let date = cache?.timestamp(mode), -date.timeIntervalSinceNow < 120 {
+                show(saved, mode: mode, cached: true)
+                return
+            }
+            show(saved ?? [], mode: mode, cached: true)
+            loading = force || saved == nil
+        } else { loading = true }
+        defer { if filter == mode { loading = false } }
+        do {
+            if mode == "To review" {
+                let queue = try await remote.reviewQueue()
+                guard !Task.isCancelled, filter == mode else { return }
+                requests = queue
+                queueDate = Date()
+                cache?.save(queue, as: mode)
+            } else if mode == "Graphite" {
+                let list = try await Task.detached { try remote.graphite() }.value
+                if !Task.isCancelled && filter == mode { branches = list }
+            } else if mode == "Stack" {
+                await loadStack(force: force)
+            } else {
+                let list = try await Task.detached { try remote.inbox(mode) }.value
+                if !Task.isCancelled && filter == mode {
+                    show(list, mode: mode, cached: false)
+                    cache?.save(list, as: mode)
+                }
+            }
+        } catch { if !Task.isCancelled && filter == mode { failure = error.localizedDescription } }
+    }
+    func open(_ pull: Pull) {
+        if let existing = tabs.first(where: { $0.session.source.pull?.url == pull.url }) {
+            visit(existing)
+        } else {
+            let remote = remote, cache = cache
+            if let ready = prepared[pull.url], ready.source.pull?.updatedAt == pull.updatedAt {
+                load { try ready.session() }
+            } else {
+                load { try remote.prepare(pull.number, listing: pull, cache: cache).session() }
+            }
+        }
+    }
+    func load(_ session: @escaping @Sendable () throws -> Session) {
+        guard !opening else { return }
+        opening = true
+        failure = nil
+        Task {
+            let indicator = Task {
+                try await Task.sleep(for: .milliseconds(350))
+                showOpening = true
+            }
+            defer {
+                indicator.cancel()
+                opening = false
+                showOpening = false
+            }
+            do {
+                let tab = try Review(try await Task.detached(operation: session).value, cache: cache)
+                tabs.append(tab)
+                visit(tab)
+            } catch { failure = error.localizedDescription }
+        }
+    }
+    func close(_ review: Review) {
+        tabs.removeAll { $0 === review }
+        back.removeAll { $0 === review }
+        forward.removeAll { $0 === review }
+        if current === review, let previous = back.popLast() ?? tabs.last { current = previous }
+        if current.source.pull == nil && filter == "Stack" { filter = "To review" }
+    }
+}
+
+struct WorkspaceView: View {
+    @Bindable var space: Workspace
+    @AppStorage("night") private var night = false
+    @AppStorage("syntaxTheme") private var theme = SyntaxTheme.paper
+    @State private var compactSidebar = false
+    @State private var showingLinear = false
+    @State private var linear = LinearInbox()
+    @State private var collapsedGroups: Set<String> = ["Merged", "Closed"]
+    private var review: Review { space.current }
+
+    var body: some View {
+        GeometryReader { geometry in
+            let compact = geometry.size.width < (space.inspector || review.trail.open ? 1110 : 970)
+            let visible = compact ? $compactSidebar : $space.sidebar
+            VStack(spacing: 0) {
+                windowBar(visible)
+                HStack(spacing: 0) {
+                    rail(visible)
+                    HStack(spacing: 6) {
+                        if space.sidebar && !compact {
+                            sidebar.frame(width: min(370, max(254, geometry.size.width * 0.245)))
+                                .frame(maxHeight: .infinity, alignment: .top)
+                                .workspacePanel(dark: night)
+                        }
+                        ReviewView(review: review, inspector: $space.inspector, showActions: { space.palette = .actions }) { identifier in
+                            showingLinear = true
+                            if !compact { space.sidebar = true }
+                            linear.selected = identifier
+                        }
+                            .id(review.session.sessionId)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .disabled(linear.selected != nil)
+                            .accessibilityHidden(linear.selected != nil)
+                            .overlay {
+                                if let identifier = linear.selected {
+                                    LinearTicketView(identifier: identifier, inbox: linear)
+                                        .id(identifier)
+                                }
+                            }
+                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                    }
+                }.padding(.bottom, 5).padding(.trailing, 5)
+            }
+            .onChange(of: compact) { compactSidebar = false }
+        }
+        .background(night ? Color(white: 0.08) : Color(white: 0.935))
+        .overlay {
+            if let mode = space.palette {
+                QuickActions(space: space, mode: mode).id(mode)
+            }
+        }
+        .onChange(of: linear.selected) { compactSidebar = false }
+        .onChange(of: showingLinear) { if !showingLinear { linear.selected = nil } }
+        .onChange(of: space.palette) {
+            if space.palette != nil { compactSidebar = false; linear.selected = nil }
+        }
+        .uiFont(size: 11)
+        .environment(space)
+        .task(id: review.session.source.pull?.url) { await space.loadStack() }
+        .onChange(of: review.source.pull?.state) { old, new in
+            // A merge or close in this window moves the PR to another group.
+            if old != nil, new != nil { Task { await space.refresh(force: true) } }
+        }
+        .ignoresSafeArea(.container, edges: .top)
+        .preferredColorScheme(night ? .dark : .light)
+        .environment(\.codePalette, theme.palette(dark: night))
+        .environment(\.interfaceSize, space.textSize)
+        .onChange(of: night, initial: true) { _, dark in
+            NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        }
+        .onChange(of: review.session.sessionId) {
+            linear.selected = nil
+            space.palette = nil
+            compactSidebar = false
+            if review.session.source.pull == nil && space.filter == "Stack" { space.filter = "To review" }
+            NSApp.mainWindow?.title = "Diffdesk — \(review.session.source.title)"
+        }
+    }
+
+    private func windowBar(_ visible: Binding<Bool>) -> some View {
+        HStack(spacing: 10) {
+            Button { visible.wrappedValue.toggle() } label: { Image(systemName: "sidebar.left") }
+                .keyboardShortcut("\\").help("Toggle sidebar")
+            Button {
+                if linear.selected != nil { linear.selected = nil }
+                else { space.navigate(backwards: true) }
+            } label: { Image(systemName: "arrow.left") }
+                .disabled(space.back.isEmpty && linear.selected == nil).help(linear.selected == nil ? "Previous review" : "Back to review")
+            Button { space.navigate(backwards: false) } label: { Image(systemName: "arrow.right") }
+                .disabled(space.forward.isEmpty).help("Next review")
+            Divider().frame(height: 13)
+            tabStrip
+            Button { showingLinear = false; space.filter = "All"; visible.wrappedValue = true } label: {
+                Image(systemName: "plus").frame(width: 22, height: 22)
+            }.help("Browse pull requests")
+        }.buttonStyle(.plain).uiFont(size: 10.5)
+            .padding(.leading, 82).padding(.trailing, 9).frame(height: 40)
+    }
+
+    private func rail(_ visible: Binding<Bool>) -> some View {
+        let stack = ["Stack", "Graphite"].contains(space.filter)
+        return VStack(spacing: 4) {
+            ForEach([false, true], id: \.self) { tickets in
+                let selected = visible.wrappedValue && showingLinear == tickets
+                let label = tickets ? "Linear · Assigned to me" : "Home"
+                Button {
+                    if selected && (tickets || !stack) {
+                        visible.wrappedValue = false
+                    } else {
+                        if !tickets && stack { space.filter = "To review" }
+                        showingLinear = tickets
+                        visible.wrappedValue = true
+                    }
+                } label: {
+                    Group {
+                        if tickets {
+                            VStack(spacing: 0.75) {
+                                Rectangle().frame(height: 4.5)
+                                Rectangle()
+                                Rectangle()
+                                Rectangle()
+                            }.clipShape(Circle()).rotationEffect(.degrees(45))
+                        } else {
+                            Image(systemName: "house.fill").resizable().scaledToFit()
+                        }
+                    }
+                        .frame(width: 9, height: 9)
+                        .foregroundStyle(Color.primary.opacity(selected ? 0.92 : 0.58))
+                        .frame(width: 28, height: 27)
+                        .background(.primary.opacity(selected ? 0.085 : 0), in: RoundedRectangle(cornerRadius: 6))
+                        .contentShape(Rectangle())
+                }.buttonStyle(.plain).help(label).accessibilityLabel(label)
+            }
+            Spacer()
+        }.padding(.vertical, 4).frame(width: 39)
+            .popover(isPresented: $compactSidebar, arrowEdge: .trailing) {
+                sidebar.frame(width: 300, height: 440)
+            }
+    }
+
+    private var tabStrip: some View {
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 2) {
+                        ForEach(space.tabs, id: \.session.sessionId) { tab in
+                            HStack(spacing: 5) {
+                                Button { linear.selected = nil; space.visit(tab) } label: {
+                                    let pull = tab.session.source.pull
+                                    Label(pull.map { "\($0.repo.split(separator: "/").last ?? "")#\($0.number)" } ?? tab.session.source.title,
+                                          systemImage: "arrow.triangle.branch")
+                                        .lineLimit(1).frame(maxWidth: 150, alignment: .leading).help(tab.session.source.title)
+                                }
+                                if tab !== space.tabs.first {
+                                    Button { space.close(tab) } label: { Image(systemName: "xmark").font(.caption2) }
+                                }
+                            }.padding(.horizontal, 7).frame(minHeight: 22)
+                                .foregroundStyle(Color.primary.opacity(space.current === tab ? 0.92 : 0.63))
+                                .background(space.current === tab ? Color.primary.opacity(0.075) : .clear, in: RoundedRectangle(cornerRadius: 6))
+                        }
+                    }
+                }.onChange(of: review.session.sessionId) { proxy.scrollTo(review.session.sessionId) }
+            }
+    }
+    @ViewBuilder private var sidebar: some View {
+        if showingLinear { LinearSidebar(inbox: linear) }
+        else { reviews }
+    }
+
+    private func tab(_ title: String, count: Int?, filter: String) -> some View {
+        let selected = space.filter == filter
+        return Button { space.filter = filter } label: {
+            HStack(spacing: 5) {
+                Text(title).fontWeight(.medium)
+                if let count { Text(count > 99 ? "99+" : String(count)).foregroundStyle(.secondary) }
+            }.padding(.horizontal, 10).frame(height: 24)
+                .background(.primary.opacity(selected ? 0.075 : 0), in: Capsule())
+                .overlay(Capsule().strokeBorder(.primary.opacity(selected ? 0 : 0.12)))
+                .contentShape(Capsule())
+        }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private var reviews: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                let waiting = space.requests.direct.count + space.requests.teams.count
+                tab("To review", count: waiting == 0 && space.loading ? nil : waiting, filter: "To review")
+                tab("Created", count: space.createdCount, filter: "Created")
+                if !["To review", "Created"].contains(space.filter) {
+                    tab(space.filter == "Stack" ? "PR stack" : space.filter, count: nil, filter: space.filter)
+                }
+                Spacer(minLength: 0)
+                if space.loading || space.showOpening { ProgressView().controlSize(.small) }
+                Button { Task { await space.refresh(force: true) } } label: { Image(systemName: "arrow.clockwise") }
+                    .buttonStyle(.plain).foregroundStyle(.secondary).disabled(space.loading).help("Refresh reviews")
+                Menu {
+                    Button("All pull requests") { space.filter = "All" }
+                    Button("Graphite") { space.filter = "Graphite" }
+                    if review.session.source.pull != nil { Button("PR stack") { space.filter = "Stack" } }
+                } label: { Image(systemName: "line.3.horizontal.decrease") }
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("More lists")
+            }.padding(.horizontal, 2).frame(height: 32)
+            if let failure = space.failure { Text(failure).foregroundStyle(.red).textSelection(.enabled) }
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 1) {
+                    if let pull = review.source.pull, ["Created", "All"].contains(space.filter) {
+                        entry(pull)
+                        Color.clear.frame(height: 6)
+                    }
+                    if space.filter == "To review" {
+                        requestGroup("Requested from you", space.requests.direct)
+                        requestGroup("Your teams", space.requests.teams)
+                    } else if space.filter == "Graphite" {
+                        ForEach(space.branches, id: \.self) { name in
+                            Button {
+                                let remote = space.remote
+                                space.load { try remote.branch(name) }
+                            } label: { Label(name, systemImage: "arrow.triangle.branch").lineLimit(2) }
+                        }
+                    } else if space.filter == "Stack" {
+                        if let error = space.stackError { Text(error).foregroundStyle(.secondary) }
+                        if space.loadingStack { ProgressView().controlSize(.small) }
+                        StackMap(space: space)
+                    } else {
+                        if space.inbox.isEmpty && !space.loading { Text("No reviews").foregroundStyle(.secondary).padding(8) }
+                        ForEach(["Ready to merge","In review","Open","Draft","Merged","Closed"], id: \.self) { group in
+                            let pulls = space.inbox.filter { space.group($0) == group && $0.url != review.source.pull?.url }
+                            if !pulls.isEmpty {
+                                requestGroup(group, pulls)
+                            }
+                        }
+                    }
+                }.buttonStyle(.plain)
+            }
+        }.padding(6).uiFont(size: 12)
+            .task(id: space.filter + (space.filter == "Stack" ? space.current.session.sessionId : "")) { await space.refresh() }
+    }
+    @ViewBuilder private func requestGroup(_ title: String, _ pulls: [Pull]) -> some View {
+        let collapsed = collapsedGroups.contains(title)
+        SidebarSection(title, count: pulls.count, collapsed: Binding(get: { collapsed }, set: {
+            if $0 { collapsedGroups.insert(title) } else { collapsedGroups.remove(title) }
+        }))
+        if !collapsed {
+            if pulls.isEmpty && !space.loading && space.failure == nil {
+                Text("No pending requests").foregroundStyle(.secondary).padding(8)
+            }
+            ForEach(pulls) { pull in entry(pull) }
+            Color.clear.frame(height: 6)
+        }
+    }
+    private func entry(_ pull: Pull) -> some View {
+        PullRow(pull: pull, checks: space.statuses[pull.url]?.checks,
+                selected: space.current.session.source.pull?.url == pull.url) { space.open(pull) }
+    }
+}
+
+extension View {
+    func workspacePanel(dark: Bool) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        return background(Color(white: dark ? 0.13 : 1))
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(.primary.opacity(0.06)))
+            .shadow(color: .black.opacity(0.045), radius: 2, y: 1)
+    }
+}

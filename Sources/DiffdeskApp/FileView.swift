@@ -1,0 +1,238 @@
+import DiffdeskCore
+import DiffdeskDesign
+import SwiftUI
+
+private final class LineFrames {
+    var bounds: [String: CGRect] = [:]
+
+    func rows(to y: CGFloat, in hunk: Hunk, from fallback: Row) -> ArraySlice<Row> {
+        var nearest = fallback
+        var distance = CGFloat.infinity
+        for row in hunk.rows where row.number > 0 {
+            guard let frame = bounds[row.id] else { continue }
+            if frame.minY <= y && y < frame.maxY { nearest = row; break }
+            let gap = min(abs(y - frame.minY), abs(y - frame.maxY))
+            if gap < distance { distance = gap; nearest = row }
+        }
+        guard let a = hunk.rows.firstIndex(where: { $0.id == fallback.id }),
+              let b = hunk.rows.firstIndex(where: { $0.id == nearest.id }) else { return [fallback] }
+        return hunk.rows[min(a,b)...max(a,b)]
+    }
+}
+
+struct FileBody: View {
+    @Environment(Workspace.self) private var space
+    @Environment(\.codePalette) private var palette
+    @Bindable var review: Review
+    let file: Change
+    let size: Double
+    @State private var frames = LineFrames()
+    @State private var hovered: String?
+    @GestureState private var selection = Drag()
+    @State private var gutterHover: String?
+
+    private struct Drag {
+        var ids: Set<String> = []
+        var ends: Set<String> = []
+    }
+    @State private var pendingRows: [Row] = []
+
+    var body: some View {
+        if review.folded.contains(file.id) {
+            if file.isTest && !review.viewed.contains(file.id) {
+                Button("Test file hidden · Show changes") { review.folded.remove(file.id) }
+                    .buttonStyle(.plain).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(10).background(.background)
+            }
+        } else if file.hunks.isEmpty {
+            Text(file.binary ? "Binary file" : "File metadata changed").foregroundStyle(.secondary).padding()
+        } else {
+            ForEach(Array(file.hunks.enumerated()), id: \.element.id) { i, hunk in
+                let from = i == 0 ? 1 : file.hunks[i-1].start + file.hunks[i-1].count
+                if from < hunk.start {
+                    gap(hunk.id, from, hunk.start)
+                }
+                if !hunk.scope.isEmpty {
+                    Text(hunk.scope).codeFont(10).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 54).padding(.vertical, 2).background(.background)
+                }
+                ForEach(hunk.rows) { row in
+                    if !row.raw.isEmpty {
+                        line(row, hunk)
+                            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("diffRows")) } action: {
+                                frames.bounds[row.id] = $0
+                            }
+                            .onDisappear { frames.bounds[row.id] = nil }
+                            .id(row.id)
+                        if review.commit == nil {
+                            ForEach(review.threads.filter { $0.path == file.path && $0.matches(row) }) { thread in
+                                Discussion(review: review, thread: thread, inline: true)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.leading, 55).padding(.trailing, 12).padding(.vertical, 7)
+                                    .background(.background)
+                            }
+                            ForEach(review.draft.comments.filter { $0.anchor.path == file.path && $0.anchor.lineId == row.id }) { note in
+                                Button { review.composer = note } label: {
+                                    HStack {
+                                        Image(systemName: "bubble.left")
+                                        Text(note.severity.capitalized).bold()
+                                        Text(note.anchor.label).codeFont(11).foregroundStyle(.secondary)
+                                        Text(note.body).multilineTextAlignment(.leading)
+                                        Spacer()
+                                    }.padding(12).background(.blue.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+                                }.buttonStyle(.plain).padding(8).background(.background)
+                            }
+                        }
+                    }
+                }
+            }
+            if let last = file.hunks.last, file.after != nil, file.before != nil, review.source.repoRoot != nil {
+                gap(file.id + "-end", last.start + last.count, nil)
+            }
+        }
+    }
+    @ViewBuilder func gap(_ key: String, _ from: Int, _ until: Int?) -> some View {
+        let open = review.expanded[key] != nil
+        Button {
+            review.toggleContext(file, key: key, from: max(1,from), until: until)
+        } label: {
+            HStack {
+                Image(systemName: open ? "arrow.down.and.line.horizontal.and.arrow.up" : "arrow.up.and.down")
+                Text(open ? "Hide context" : until.map { "\($0 - from) unchanged lines" } ?? "Show remaining context")
+            }.uiFont(size: 10).frame(maxWidth: .infinity).padding(.vertical, 2).contentShape(Rectangle())
+        }.buttonStyle(.plain).disabled(review.source.repoRoot == nil || file.after == nil)
+            .foregroundStyle(.secondary).background(.background)
+        if let rows = review.expanded[key] {
+            ForEach(rows) { row in line(row, nil) }
+        }
+    }
+    private func comment(_ row: Row, in hunk: Hunk, end: Row) {
+        if row.id == end.id && review.rangeStart == nil && NSEvent.modifierFlags.contains(.shift) {
+            review.rangeStart = row
+            return
+        }
+        let start = row.id == end.id ? review.rangeStart : row
+        review.rangeStart = nil
+        if let start, !hunk.rows.contains(where: { $0.id == start.id }) {
+            review.error = "Select lines within one diff hunk."
+            return
+        }
+        review.composer = Note(file: file, hunk: hunk, row: end, start: start)
+    }
+
+    private func attach(_ rows: [Row]) {
+        pendingRows = []
+        review.rangeStart = nil
+        review.trail.dismiss()
+        space.inspector = true
+        review.assistant.attach(path: file.path, rows: rows)
+    }
+
+    @ViewBuilder private func gutter(_ row: Row, _ hunk: Hunk?, tint: Color) -> some View {
+        let interactive = hunk != nil && row.number > 0
+        let handle = interactive && (gutterHover == row.id || selection.ends.contains(row.id) || review.rangeStart?.id == row.id
+            || pendingRows.first?.id == row.id || pendingRows.last?.id == row.id)
+        let side = min(size + 5, 16)
+        let number = HStack(spacing: 0) {
+            Text(row.number == 0 ? "" : String(row.number)).frame(width: 38, alignment: .trailing)
+                .foregroundStyle(handle ? Color.blue : palette.paper ? Color.primary.opacity(0.32) : Color.secondary)
+            ZStack {
+                if handle {
+                    Image(systemName: "plus").font(.system(size: side * 0.55, weight: .bold)).foregroundStyle(.white)
+                        .frame(width: side, height: side).background(Color.blue, in: RoundedRectangle(cornerRadius: 4))
+                } else {
+                    Text(row.kind == "deletion" ? "−" : row.kind == "addition" ? "+" : " ").foregroundStyle(tint)
+                }
+            }.frame(width: 17)
+        }.contentShape(Rectangle())
+        if let hunk, interactive {
+            number.onHover { inside in
+                    if inside { gutterHover = row.id } else if gutterHover == row.id { gutterHover = nil }
+                }
+                .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("diffRows"))
+                .updating($selection) { value, selected, _ in
+                    let rows = frames.rows(to: value.location.y, in: hunk, from: row)
+                    selected = Drag(ids: Set(rows.map(\.id)), ends: Set([rows.first?.id, rows.last?.id].compactMap { $0 }))
+                }
+                .onEnded { value in
+                    let rows = Array(frames.rows(to: value.location.y, in: hunk, from: row))
+                    if NSEvent.modifierFlags.contains(.option) || review.commit != nil {
+                        attach(rows)
+                    } else if rows.count == 1 {
+                        comment(row, in: hunk, end: row)
+                    } else {
+                        pendingRows = rows
+                    }
+                })
+                .popover(isPresented: Binding(get: { pendingRows.last?.id == row.id }, set: {
+                    if !$0 { pendingRows = [] }
+                })) {
+                    HStack(spacing: 14) {
+                        Button {
+                            attach(pendingRows)
+                        } label: { Label("Add to Chat", systemImage: "bubble.left") }
+                        Button {
+                            guard let first = pendingRows.first else { return }
+                            pendingRows = []
+                            comment(first, in: hunk, end: row)
+                        } label: { Label("Comment", systemImage: "plus.bubble") }
+                    }.buttonStyle(.plain).padding(12)
+                }
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction {
+                    if review.commit == nil { comment(row, in: hunk, end: row) } else { attach([row]) }
+                }
+                .help(review.commit == nil ? "Click to comment. Drag to select lines, or Option-drag to add to Chat." : "Click or drag to add to Chat.")
+        } else { number }
+    }
+
+    private func line(_ row: Row, _ hunk: Hunk?) -> some View {
+        let tint: Color = row.kind == "addition" ? Color(red: 0.03, green: 0.82, blue: 0.44) : row.kind == "deletion" ? .red : .clear
+        let focused = review.currentHit == row.id
+        let selected = selection.ids.contains(row.id) || review.rangeStart?.id == row.id || pendingRows.contains { $0.id == row.id }
+        let editable = review.source.editable && row.new != nil && hunk != nil
+        return HStack(alignment: .top, spacing: 0) {
+            HStack(spacing: 0) {
+                gutter(row, hunk, tint: tint)
+            }.frame(minHeight: size + 7).background {
+                if file.status == "added" {
+                    Color.green.opacity(0.08)
+                        .overlay(alignment: .leading) { Color.green.opacity(0.5).frame(width: 2) }
+                }
+            }.padding(.trailing, 10)
+                .contextMenu {
+                    if row.number > 0 {
+                        Button("Add Line to Chat") { attach([row]) }
+                    }
+                }
+            if review.edit?.id == row.id {
+                TextField("Code", text: $review.replacement, axis: .vertical).textFieldStyle(.plain)
+                Button("Cancel") { review.edit = nil }
+                Button("Save") { review.saveEdit(file, row) }.keyboardShortcut("s")
+            } else {
+                Text(Syntax.paint(row.text, palette: palette, changes: review.highlights.words[row.id] ?? [], tint: tint,
+                                  links: review.source.repoRoot != nil, mark: review.trail.open ? review.trail.title : nil))
+                    .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background {
+                        if palette.paper && row.text.hasPrefix("    ") {
+                            IndentGuides(text: row.text, size: size).padding(.vertical, -2)
+                        }
+                    }
+                if editable {
+                    Button {
+                        review.replacement = row.text
+                        review.edit = row
+                    } label: { Image(systemName: "pencil").foregroundStyle(.secondary) }
+                        .buttonStyle(.plain).help("Edit line").opacity(hovered == row.id ? 1 : 0)
+                }
+            }
+        }.codeLine(size: size).padding(.trailing, 8)
+            .onHover { inside in
+                guard editable else { return }
+                if inside { hovered = row.id } else if hovered == row.id { hovered = nil }
+            }
+            .background(selected ? Color.blue.opacity(0.22) : .clear)
+            .background(focused ? Color.yellow.opacity(0.32) : file.status == "added" ? .clear : tint.opacity(review.highlights.words[row.id] == nil ? 0.09 : 0.05))
+            .background(.background)
+    }
+}

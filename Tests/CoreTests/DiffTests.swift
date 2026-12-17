@@ -1,0 +1,312 @@
+import DiffdeskCore
+import Foundation
+
+@main
+enum DiffTests {
+    static func main() async throws {
+        try await testLinear()
+        try testReviewers()
+        try testDiscussion()
+        testStatuses()
+        try testReactions()
+        try testStack()
+        try testPatch()
+        try testSession()
+        try testGit()
+        try testDependencies()
+        testHighlights()
+        print("Passed patch, session, Git, symbol and highlight checks")
+        if CommandLine.arguments.count == 3, let number = Int(CommandLine.arguments[2]) {
+            let remote = Remote(CommandLine.arguments[1])
+            let pr = try remote.detail(number)
+            let threads = try remote.threads(pr)
+            let inbox = try remote.inbox("Created")
+            let stack = try remote.stack(pr)
+            precondition(stack.contains { $0.id == number })
+            print("Read \(pr.repo)#\(number): \(threads.count) threads, \(inbox.count) created, \(stack.count) in stack")
+        }
+    }
+
+    static func testReactions() throws {
+        // `gh pr view` and the review thread query describe reactions differently.
+        let comments = try JSONDecoder().decode([ThreadInfo.Comment].self, from: Data("""
+        [{"id":"a","body":"","reactionGroups":[{"content":"EYES","users":{"totalCount":2}}]},
+         {"id":"b","body":"","reactionGroups":[{"content":"HEART","viewerHasReacted":true,"reactors":{"totalCount":1}}]},
+         {"id":"c","body":""}]
+        """.utf8))
+        let groups = comments.map { $0.reactionGroups?.first }
+        precondition(groups[0]?.reactors.totalCount == 2 && groups[0]?.viewerHasReacted == false)
+        precondition(groups[1]?.reactors.totalCount == 1 && groups[1]?.viewerHasReacted == true && groups[2] == nil)
+        let again = try JSONDecoder().decode([ThreadInfo.Comment].self, from: JSONEncoder().encode(comments))
+        precondition(again == comments)
+        print("Passed reaction decoding checks")
+    }
+
+    static func testStatuses() {
+        let found = Remote.statuses(from: Data("""
+        {"data":{"repository":{
+          "p7":{"commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"FAILURE"}}}]},
+                "latestReviews":{"nodes":[{"author":{"__typename":"Bot"}},{"author":{"__typename":"User"}}]}},
+          "p8":{"commits":{"nodes":[{"commit":{"statusCheckRollup":null}}]},
+                "latestReviews":{"nodes":[{"author":{"__typename":"Bot"}},{"author":null}]}},
+          "p9":null
+        }}}
+        """.utf8))
+        precondition(found == [7: PullStatus(checks: "FAILURE", reviewed: true), 8: PullStatus(checks: nil, reviewed: false)])
+        precondition(Remote.statuses(from: Data("not json".utf8)).isEmpty)
+        print("Passed pull status parsing checks")
+    }
+
+    static func testDiscussion() throws {
+        let comments = try JSONDecoder().decode([ThreadInfo.Comment].self, from: Data("""
+        [
+          {"id":"later","author":{"login":"lee"},"body":"See https://linear.app/org/issue/ENG-12 for details","createdAt":"2026-01-03T00:00:00Z"},
+          {"id":"stack","author":{"login":"lee"},"body":"This stack of pull requests is managed by https://graphite.dev/"},
+          {"id":"automation","author":{"login":"graphite-app[bot]"},"body":"added a label"},
+          {"id":"issue","author":{"login":"linear-code"},"body":"<summary><a href='https://linear.app/org/issue/ENG-12/test'>ENG-12 Test</a></summary>"},
+          {"id":"earlier","author":{"login":"sam"},"body":"I reviewed this in https://graphite.dev/","createdAt":"2026-01-01T00:00:00Z"}
+        ]
+        """.utf8))
+        let feed = DiscussionFeed(comments)
+        precondition(feed.conversation.map(\.id) == ["earlier", "later"])
+        precondition(feed.activity.map(\.id) == ["stack", "automation", "issue"])
+        precondition(feed.issues.map(\.id) == ["ENG-12"] && feed.issues.first?.title == "Test")
+        print("Passed discussion grouping, ordering and linked issue checks")
+    }
+
+    static func testStack() throws {
+        func pull(_ number: Int, _ base: String, _ head: String, fork: Bool = false) throws -> Pull {
+            try JSONDecoder().decode(Pull.self, from: Data("""
+            {"number":\(number),"title":"test","url":"https://github.com/org/project/pull/\(number)",
+             "headRefName":"\(head)","baseRefName":"\(base)","state":"OPEN","updatedAt":"",
+             "isDraft":false,"isCrossRepository":\(fork)}
+            """.utf8))
+        }
+        let stack = try [pull(10,"main","a"), pull(12,"a","b"), pull(15,"b","c"), pull(13,"a","d")]
+        let open = try [pull(20,"main","other"), pull(21,"a","fork",fork:true)] + stack.reversed()
+        for current in stack {
+            precondition(Remote.stack(current, among: open).map(\.number) == [10,12,15,13])
+        }
+        for single in open.prefix(2) {
+            precondition(Remote.stack(single, among: open).count == 1)
+        }
+        let cyclic = try [pull(1,"a","b"), pull(2,"b","a")]
+        precondition(Remote.stack(cyclic[0], among: cyclic).count == 1)
+        print("Passed stack ordering, sibling, fork and cycle checks")
+    }
+
+    static func testReviewers() throws {
+        let data = Data("""
+        {"reviewRequests":[{"login":"Sam"},{"name":"Core","slug":"org/core"}],"reviews":[
+          {"author":{"login":"sam"},"state":"APPROVED"},
+          {"author":{"login":"jo"},"state":"CHANGES_REQUESTED"},
+          {"author":{"login":"jo"},"state":"APPROVED"},
+          {"author":{"login":"jo"},"state":"COMMENTED"},
+          {"author":{"login":"lee"},"state":"DISMISSED"},
+          {"author":{"login":"max"},"state":"CHANGES_REQUESTED"}]}
+        """.utf8)
+        let rows = try JSONDecoder().decode(Reviewers.self, from: data).entries
+        precondition(rows.map(\.name) == ["Sam", "Core", "jo", "lee", "max"])
+        precondition(rows[1].team && rows.map(\.status) == [.requested, .requested, .approved, .dismissed, .changes])
+        print("Passed reviewer status checks")
+    }
+
+    static func testLinear() async throws {
+        let tickets = try await Linear.pages { cursor in
+            let first = #"{"id":"a","identifier":"A-1","title":"First","url":"https://linear.app/a","state":{"name":"Started"}}"#
+            let second = #"{"id":"b","identifier":"A-2","title":"Second","url":"https://linear.app/b","state":{"name":"Done"},"archivedAt":"2026-01-01"}"#
+            precondition(cursor == nil || cursor == "next")
+            let nodes = cursor == nil ? first : first + "," + second
+            return Data("""
+            {"data":{"viewer":{"assignedIssues":{"nodes":[\(nodes)],"pageInfo":{"hasNextPage":\(cursor == nil),"endCursor":"next"}}}}}
+            """.utf8)
+        }
+        precondition(tickets.map(\.id) == ["a", "b"] && tickets.last?.archivedAt != nil)
+        let ticket = try JSONDecoder().decode(LinearTicket.self, from: Data("""
+        {"id":"1","identifier":"A-1","title":"First","state":{"name":"Started"},"comments":{"nodes":[
+          {"id":"reply","createdAt":"2026-01-04","body":"Reply","parent":{"id":"first"}},
+          {"id":"other","createdAt":"2026-01-02","body":"Separate discussion"},
+          {"id":"first","createdAt":"2026-01-01","body":"First post"},
+          {"id":"orphan","createdAt":"2026-01-05","body":"Earlier parent","parent":{"id":"missing"}}
+        ]}}
+        """.utf8))
+        precondition(ticket.threads.map { $0.comments.map(\.id) } == [["first", "reply"], ["other"], ["orphan"]])
+        print("Passed Linear pagination, duplicate and thread checks")
+    }
+
+    static func testHighlights() {
+        let files = Change.parse("""
+        --- a/main.swift
+        +++ b/main.swift
+        @@ -1,2 +1 @@
+        -performReview()
+        -let café = "old"
+        +let café = "new"
+        @@ -10 +9,2 @@
+         context
+        +performReview()
+        """)
+        let highlights = Highlights(files)
+        let rows = files[0].hunks[0].rows
+        precondition(highlights.moves[rows[0].id]?.new == 10)
+        let changed = highlights.words[rows[2].id] ?? []
+        precondition(changed.map { (rows[2].text as NSString).substring(with: $0) } == ["new"])
+    }
+
+    static func testPatch() throws {
+        let changes = Change.parse("""
+        --- a/one
+        +++ b/one
+        @@ -12,2 +12,2 @@ func run()
+        --- old
+        +++ new
+         end
+        --- /dev/null
+        +++ b/NewTest.kt
+        @@ -0,0 +1 @@
+        +test
+        """)
+        precondition(changes.map(\.path) == ["one", "NewTest.kt"])
+        let h = changes[0].hunks[0]
+        precondition(h.rows.map(\.new) == [nil,12,13])
+        precondition(changes[1].isTest)
+        precondition(changes[1].status == "added")
+        let note = Note(file: changes[0], hunk: h, row: h.rows[0], start: h.rows[1])
+        precondition(note.anchor.kind == "range")
+        precondition(note.context.line == "-- old\n++ new")
+        precondition(note.anchor.newLineNumber == 12)
+        precondition(note.githubComment["start_side"] as? String == "LEFT")
+        precondition(note.githubComment["side"] as? String == "RIGHT")
+        let added = Note(file: changes[0], hunk: h, row: h.rows[1], start: h.rows[2])
+        precondition(added.githubComment["start_line"] as? Int == 12)
+        precondition(added.githubComment["line"] as? Int == 13)
+        precondition(added.anchor.label == "12–13")
+        let deleted = Change.parse("--- a/a\n+++ b/a\n@@ -30,3 +20,1 @@\n-old\n-more\n end\n")[0]
+        let block = deleted.hunks[0]
+        let old = Note(file: deleted, hunk: block, row: block.rows[2], start: block.rows[0])
+        precondition(old.githubComment["line"] as? Int == 32 && old.githubComment["side"] as? String == "LEFT")
+        precondition(old.anchor.label == "30–32")
+    }
+
+    static func testSession() throws {
+        let patch = "diff --git a/foo b/foo\n--- a/foo\n+++ b/foo\n@@ -1 +1 @@\n-old\n+new\n"
+        let file = Change.parse(patch)[0]
+        precondition(file.fingerprint == "2d863989")
+        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        var options = Options()
+        options.outputFormat = "json"
+        let session = try Session(source: Source(), options: options, patch: patch, home: dir)
+        var draft = try Draft(session)
+        draft.comments = [Note(file: file, hunk: file.hunks[0], row: file.hunks[0].rows[0])]
+        draft.comments[0].body = "Keep this"
+        draft.comments.append(Note(file: file, hunk: file.hunks[0], row: file.hunks[0].rows[1], start: file.hunks[0].rows[0]))
+        draft.comments[1].body = "First line\nSecond line"
+        try session.save(draft, "drafts.json")
+        try session.finish(Draft(session))
+        let data = try Data(contentsOf: session.directory.appending(path: "review.json"))
+        let payload = try JSONDecoder().decode(Draft.self, from: data)
+        precondition(payload.comments[0].anchor.side == "old" && payload.comments[0].body == "Keep this")
+        precondition(payload.comments[0].githubComment["start_line"] == nil)
+        precondition(payload.comments[1].anchor.startLine == 1 && payload.comments[1].body == "First line\nSecond line")
+        precondition(payload.markdown.contains("foo:old 1 → new 1"))
+        precondition(FileManager.default.fileExists(atPath: session.directory.appending(path: "result.json").path))
+    }
+
+    static func testDependencies() throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        func write(_ name: String, _ text: String) throws {
+            try text.write(to: dir.appending(path: name), atomically: true, encoding: .utf8)
+        }
+        try write("Change.kt", "package app\n\nfun changed() {\n    old()\n}\n")
+        try write("Helper.kt", "fun helper() {\n    deep()\n}\nfun old() {}\n")
+        try write("Deep.kt", "fun deep() {}\nfun unused() {\n    unrelated()\n}\n")
+        try write("Outer.kt", "fun top() {\n    other()\n}\n")
+        try write("Widget.kt", "import app.Unrelated\n\nclass Widget(\n    val total: Int,\n)\n")
+        try write("Caller.kt", "fun other() {\n    changed()\n}\n")
+        try write("ChangeTest.kt", "fun check() {\n    changed()\n}\n")
+        try write("Unrelated.kt", "fun unrelated() {\n    val count = 1\n    val label = \"helper Widget\"\n}\n")
+        for i in 1...4 { try write("Common\(i).kt", "fun render() {}\n") }
+        _ = try git(["init", "-q"], in: dir.path)
+        _ = try git(["add", "."], in: dir.path)
+        _ = try git(["-c","user.name=Test","-c","user.email=test@example.com","commit","--no-gpg-sign","-qm","base"], in: dir.path)
+        try write("Change.kt", "package app\n\nimport app.Widget\n\nfun changed() {\n    helper()\n    render()\n    val count = Widget(1).total // unrelated\n}\n")
+        var source = Source()
+        source.repoRoot = dir.path
+        let all = try source.dependencies(of: Change.parse(try source.diff()))
+        let found = try source.dependencies(of: Change.parse(try source.diff()), depth: 1)
+        precondition(all.map(\.path) == found.map(\.path) + ["Deep.kt", "Outer.kt"], "\(all)")
+        precondition(all[4].depth == 2 && all[4].reason == "defines deep · via helper")
+        precondition(all[5].depth == 2 && all[5].reason == "uses other · via changed" && all[5].line == 2)
+        precondition(found.map(\.path) == ["Helper.kt", "Widget.kt", "Caller.kt", "ChangeTest.kt"], "\(found)")
+        precondition(found[0].defines == ["helper", "old"] && found[0].reason == "defines helper, old")
+        precondition(found[1].defines == ["Widget", "total"] && found[1].line == 3 && found[1].references.isEmpty)
+        precondition(found[2].references == ["changed"] && found[2].reason == "uses changed" && found[2].line == 2)
+        precondition(found[3].references == ["changed"])
+        print("Passed direct and indirect dependency, ambiguity, local and test-ordering checks")
+    }
+
+    static func testGit() throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appending(path: "a file.swift")
+        var source = Source()
+        source.repoRoot = dir.path
+        _ = try git(["init", "-q"], in: dir.path)
+        for text in ["one","two","three","four"] {
+            try text.write(to: url, atomically: true, encoding: .utf8)
+            if text == "four" { break }
+            _ = try git(["add", "."], in: dir.path)
+            if text != "three" {
+                _ = try git(["-c","user.name=Test","-c","user.email=test@example.com","commit","--no-gpg-sign","-qm",text], in: dir.path)
+            }
+        }
+        func check(_ before: String, _ after: String) throws {
+            let file = Change.parse(try source.diff())[0]
+            let content = try source.content(file.path)
+            precondition(file.hunks[0].rows.first?.text == before && content == after)
+        }
+        try check("three","four")
+        source.staged = true
+        try check("two","three")
+        source.staged = false
+        source.all = true
+        try check("two","four")
+        source.all = false
+        source.range = "HEAD^...HEAD"
+        try check("one","two")
+        let history = try source.commits()
+        precondition(history.count == 1)
+        let extra = dir.appending(path: "extra.swift")
+        try "let staged = true".write(to: extra, atomically: true, encoding: .utf8)
+        _ = try git(["add", "extra.swift"], in: dir.path)
+        try "let staged = false".write(to: extra, atomically: true, encoding: .utf8)
+        let tree = try source.repositoryFiles()
+        precondition(tree == ["a file.swift"])
+        try "func reviewed() {}\nreviewed()".write(to: url, atomically: true, encoding: .utf8)
+        let historical = try source.lookup("reviewed")
+        precondition(historical.isEmpty)
+        let original = try source.lookup("two")
+        precondition(original.first?.path == "a file.swift")
+        source.range = nil
+        let checkout = try source.repositoryFiles()
+        let current = try source.content("extra.swift")
+        precondition(checkout.contains("extra.swift") && current == "let staged = false")
+        let hits = try source.lookup("reviewed")
+        precondition(hits.map(\.definition) == [true,false])
+        source.staged = true
+        let indexed = try source.content("extra.swift")
+        precondition(indexed == "let staged = true")
+        let staged = try source.lookup("three")
+        precondition(staged.first?.line == 1)
+        source.staged = false
+        try "intro\n\nreviewed() + reviewed()\nreviewedLater()\nreviewed()\nend\nlast\noutside".write(to: url, atomically: true, encoding: .utf8)
+        let groups = try source.references("reviewed")
+        precondition(groups.count == 1 && groups[0].count == 3)
+        precondition(groups[0].lines.map(\.line) == Array(1...7))
+        precondition(groups[0].lines.map { $0.matches.count } == [0,0,2,0,1,0,0])
+    }
+}

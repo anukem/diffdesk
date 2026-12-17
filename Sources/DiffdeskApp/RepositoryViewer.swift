@@ -1,0 +1,162 @@
+import DiffdeskCore
+import DiffdeskDesign
+import SwiftUI
+
+@MainActor @Observable
+final class FileReader {
+    struct Page: Identifiable {
+        let id = UUID()
+        let path: String
+        var line: Int
+    }
+    var paths: [String]?
+    var history: [Page] = []
+    var current: Page? { history.last }
+    var symbol: String?
+    var trail = Trail()
+    var info: SymbolInfo?
+    var inspecting = false
+    private var lookup: Task<Void, Never>?
+
+    func open(_ path: String, line: Int = 1) {
+        clearSymbol()
+        history.append(Page(path: path, line: line))
+    }
+    func close() {
+        clearSymbol()
+        history.removeAll()
+    }
+    func clearSymbol() {
+        lookup?.cancel()
+        trail = Trail()
+        info = nil
+        symbol = nil
+        inspecting = false
+    }
+    func inspect(_ url: URL, source: Source, server: LanguageServer?) {
+        let parts = url.pathComponents
+        guard parts.count == 4, let line = Int(parts[1]), let column = Int(parts[2]) else { return }
+        clearSymbol()
+        symbol = parts[3]
+        history[history.count - 1].line = line
+        trail.follow(parts[3], source: source)
+        guard let server else { return }
+        inspecting = true
+        lookup = Task {
+            let result = try? await server.inspect(line: line, column: column)
+            guard !Task.isCancelled else { return }
+            info = result
+            inspecting = false
+        }
+    }
+}
+
+struct RepositoryViewer: View {
+    @Environment(Workspace.self) private var space
+    let review: Review
+    let reader: FileReader
+    @Environment(\.codePalette) private var palette
+    @State private var lines: [String] = []
+    @State private var server: LanguageServer?
+    @State private var error: String?
+    @State private var search = ""
+    @State private var target: Int?
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if let page = reader.current {
+                HStack(spacing: 10) {
+                    Button {
+                        reader.clearSymbol()
+                        reader.history.removeLast()
+                    } label: { Image(systemName: "chevron.left") }.disabled(reader.history.count < 2)
+                    Button { NSApp.sendAction(#selector(Delegate.openSource), to: NSApp.delegate, from: nil) } label: {
+                        Label(page.path, systemImage: "doc.text").lineLimit(1).truncationMode(.head)
+                    }.help("Open repository file (⌘O)")
+                    Spacer()
+                    Text(review.source.pull?.headRefName ?? review.source.rightRevision ?? (review.source.staged ? "Index" : "Working tree"))
+                        .lineLimit(1).foregroundStyle(.secondary)
+                    TextField("Find or :line", text: $search).frame(width: 120)
+                        .onSubmit { find() }
+                    Button { find() } label: { Image(systemName: "magnifyingglass") }
+                    Button { reader.close() } label: { Image(systemName: "xmark") }.help("Return to review")
+                }.buttonStyle(.plain).padding(.horizontal, 14).frame(height: 38)
+                Divider()
+                GeometryReader { geometry in
+                let panelWidth = max(300, geometry.size.width * 0.47)
+                ZStack(alignment: .trailing) {
+                    ScrollViewReader { proxy in
+                        ScrollView {
+                            LazyVStack(alignment: .leading, spacing: 0) {
+                                if let error { Text(error).foregroundStyle(.secondary).padding() }
+                                else if lines.isEmpty { ProgressView().padding() }
+                                ForEach(lines.indices, id: \.self) { i in
+                                    HStack(alignment: .top, spacing: 14) {
+                                        Text(String(i+1)).foregroundStyle(.tertiary).frame(width: 48, alignment: .trailing)
+                                        Text(Syntax.paint(lines[i], palette: palette, links: true, line: i+1, mark: reader.trail.title))
+                                            .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                            .padding(.trailing, 10)
+                                    }.codeLine(size: space.textSize)
+                                        .background(target == i+1 ? Color.blue.opacity(0.11) : .clear).id(i+1)
+                                }
+                            }.padding(.vertical, 10)
+                        }.onChange(of: target) {
+                            if let target { proxy.scrollTo(target, anchor: .center) }
+                        }
+                    }.frame(maxWidth: .infinity).id(page.id)
+                        .padding(.trailing, reader.symbol == nil ? 0 : panelWidth)
+                        .opacity(reader.trail.fullWidth ? 0 : 1)
+                    if reader.symbol != nil {
+                        VStack(spacing: 0) {
+                            HStack {
+                                Text("References").fontWeight(.medium)
+                                Spacer()
+                                ReferenceControls(trail: reader.trail) { reader.clearSymbol() }
+                            }.padding(14)
+                            TrailView(review: review, trail: reader.trail, reader: reader)
+                        }.frame(width: reader.trail.fullWidth ? geometry.size.width : panelWidth)
+                            .overlay(alignment: .leading) {
+                                // A bare Divider is horizontal here and would cut across the panel.
+                                if !reader.trail.fullWidth { Color.primary.opacity(0.1).frame(width: 1) }
+                            }
+                    }
+                }.environment(\.openURL, OpenURLAction { url in
+                    guard url.scheme == "diffdesk" else { return .discarded }
+                    reader.inspect(url, source: review.source, server: server)
+                    return .handled
+                })
+                .task(id: page.id) { await load(page) }
+                }
+            }
+        }.frame(maxWidth: .infinity, maxHeight: .infinity).background(.background)
+            .onExitCommand { if reader.symbol != nil { reader.clearSymbol() } else { reader.close() } }
+    }
+
+    private func load(_ page: FileReader.Page) async {
+        let source = review.source
+        lines = []; server = nil; error = nil; target = nil; search = ""
+        do {
+            let text = try await Task.detached { try source.content(page.path) }.value
+            try Task.checkCancellation()
+            guard !text.utf8.contains(0) else { throw Failure("Binary file") }
+            lines = text.components(separatedBy: "\n")
+            server = LanguageServer(source: source, path: page.path, text: text)
+            await Task.yield()
+            if !Task.isCancelled { target = page.line }
+        } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
+    }
+
+    private func find() {
+        if search.first == ":", let n = Int(search.dropFirst()), n > 0 && n <= lines.count {
+            target = n
+        } else if !search.isEmpty {
+            let start = min(target ?? 0, lines.count)
+            let matches: (String) -> Bool = { $0.localizedCaseInsensitiveContains(search) }
+            if let i = lines[start...].firstIndex(where: matches) ?? lines[..<start].firstIndex(where: matches) {
+                target = i+1
+            } else { NSSound.beep() }
+        }
+    }
+
+}

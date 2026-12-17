@@ -1,0 +1,221 @@
+import AppKit
+import DiffdeskCore
+import Observation
+
+@MainActor @Observable
+final class Review {
+    let session: Session
+    let commits: [String]
+    var source: Source
+    var files: [Change] = []
+    var highlights = Highlights([])
+    var trail = Trail()
+    var reader = FileReader()
+    var assistant = Assistant()
+    /// Files outside the change that it uses or that use it. Nil while tracing.
+    var dependencies: [Dependency]?
+    var dependencyError: String?
+    private var tracing: Task<Void, Never>?
+    /// The last trace started by any review. Traces run one at a time, because each uses every core.
+    private static var lastTrace: Task<Void, Never>?
+    var threads: [ThreadInfo] { commit == nil ? pullThreads : [] }
+    var pullThreads: [ThreadInfo] = []
+    var threadKey: String { "threads-\(session.source.pull?.number ?? 0)-\(session.source.pull?.headRefOid ?? "unknown")" }
+    var cache: ReviewCache?
+    var threadsLoadedAt: Date?
+    var fetchingThreads = false
+    var refreshAfterFetch = false
+    var expandedThreads: Set<String> = []
+    var pending: GitHubAction?
+    var posting = false
+    var published = false
+    var receipt = "" { didSet { receipts += 1 } }
+    /// Counts receipts, so the same message twice in a row still shows.
+    var receipts = 0
+    var viewed: Set<String> = []
+    var folded: Set<String> = []
+    var expanded: [String: [Row]] = [:]
+    var draft: Draft
+    var composer: Note?
+    var rangeStart: Row?
+    var edit: Row?
+    var replacement = ""
+    var submitted = false
+    var error: String?
+    var commit: String?
+    var overview = false
+    var writingReview = false
+
+    var query = ""
+    var hits: [(file: String, row: String)] = []
+    var index = 0
+    var target: String?
+    var activeFile: String?
+    var currentHit: String? { hits.isEmpty ? nil : hits[index].row }
+
+    init(_ session: Session, cache: ReviewCache? = nil) throws {
+        self.session = session
+        source = session.source
+        draft = try Draft(session)
+        commits = (try? session.source.commits()) ?? []
+        if session.source.pull != nil {
+            self.cache = cache ?? session.source.repoRoot.flatMap { ReviewCache(root: $0) }
+            if let saved: [ThreadInfo] = self.cache?.read(threadKey) {
+                pullThreads = saved
+                threadsLoadedAt = self.cache?.timestamp(threadKey)
+            }
+        }
+        // Last, because creating the cache runs a subprocess, which lets queued tasks start early.
+        try display(String(contentsOfFile: session.inputDiffPath, encoding: .utf8))
+    }
+    func traceDependencies() {
+        tracing?.cancel()
+        dependencies = nil
+        dependencyError = nil
+        guard source.repoRoot != nil else { dependencies = []; return }
+        let source = source, files = files
+        var key: String?
+        if commit == nil, let pull = source.pull, let head = pull.headRefOid, let base = pull.baseRefOid {
+            key = "deps-v3-\(pull.number)-\(base)-\(head)"
+        }
+        let previous = Review.lastTrace
+        tracing = Task {
+            if let key, let saved: [Dependency] = cache?.read(key, maxAge: 30 * 86400) {
+                dependencies = saved
+                return
+            }
+            await previous?.value
+            guard !Task.isCancelled else { return }
+            do {
+                let found = try await Task.detached(priority: .utility) { try source.dependencies(of: files) }.value
+                guard !Task.isCancelled else { return }
+                dependencies = found
+                if let key { cache?.save(found, as: key) }
+            } catch {
+                if !Task.isCancelled { dependencyError = error.localizedDescription }
+            }
+        }
+        Review.lastTrace = tracing
+    }
+    func attempt(_ operation: () throws -> Void) {
+        do { try operation() } catch { self.error = error.localizedDescription }
+    }
+    func display(_ patch: String) throws {
+        let marks = try Reviews.load()
+        files = Change.parse(patch)
+        highlights = Highlights(files)
+        trail = Trail()
+        reader = FileReader()
+        assistant = Assistant()
+        assistant.context = files.flatMap { file in
+            file.hunks.map { h in
+                "\(file.path) [\(h.id)] \(h.header)\n" + h.rows.map(\.raw).joined(separator: "\n")
+            }
+        }.joined(separator: "\n")
+        viewed = Set(files.filter { marks.contains($0, source: source) }.map(\.id))
+        folded = viewed.union(files.filter { $0.isTest || $0.added + $0.removed > 2000 }.map(\.id))
+        expanded.removeAll()
+        edit = nil
+        rangeStart = nil
+        query = ""
+        hits = []
+        traceDependencies()
+    }
+    func select(_ sha: String?) {
+        attempt {
+            var next = session.source
+            if let sha { next.range = "\(sha)^..\(sha)"; next.pull = nil }
+            let patch = try sha == nil ? String(contentsOfFile: session.inputDiffPath, encoding: .utf8) : next.diff()
+            source = next
+            commit = sha
+            try display(patch)
+            overview = false
+        }
+    }
+    func mark(_ file: Change) {
+        attempt {
+            let value = !viewed.contains(file.id)
+            try Reviews.mark(file, source: source, reviewed: value)
+            if value { viewed.insert(file.id); folded.insert(file.id) }
+            else { viewed.remove(file.id); folded.remove(file.id) }
+        }
+    }
+    func jump(_ file: String, _ row: String? = nil) {
+        reader.close()
+        overview = false
+        folded.remove(file)
+        activeFile = file
+        target = row ?? file
+    }
+    func search(_ direction: Int = 0) {
+        if direction == 0 {
+            hits = []
+            index = 0
+            guard !query.isEmpty else { return }
+            for file in files {
+                for hunk in file.hunks {
+                    for row in hunk.rows where row.text.localizedCaseInsensitiveContains(query) {
+                        hits.append((file.id, row.id))
+                    }
+                }
+            }
+        }
+        guard !hits.isEmpty else { return }
+        index = (index + direction + hits.count) % hits.count
+        jump(hits[index].file, hits[index].row)
+    }
+    func toggleContext(_ file: Change, key: String, from: Int, until: Int?) {
+        if expanded.removeValue(forKey: key) != nil { return }
+        attempt {
+            let lines = try source.content(file.path).split(separator: "\n", omittingEmptySubsequences: false)
+            let end = until ?? (lines.count + (lines.last == "" ? 0 : 1))
+            guard from < end, end <= lines.count + 1 else { throw Failure("No more context available") }
+            expanded[key] = (from..<end).map { n in
+                Row(id: "\(key)-context-\(n)", raw: " " + lines[n-1], old: nil, new: n)
+            }
+        }
+    }
+    func saveEdit(_ file: Change, _ row: Row) {
+        attempt {
+            guard let n = row.new else { return }
+            let url = try source.file(file.path)
+            var lines = try String(contentsOf: url, encoding: .utf8).components(separatedBy: "\n")
+            guard lines.indices.contains(n-1), lines[n-1] == row.text,
+                  try source.diff() == String(contentsOfFile: session.inputDiffPath, encoding: .utf8) else {
+                throw Failure("The working tree changed. Start a fresh review before editing.")
+            }
+            lines[n-1] = replacement
+            try lines.joined(separator: "\n").write(to: url, atomically: true, encoding: .utf8)
+            let patch = try source.diff()
+            try patch.write(toFile: session.inputDiffPath, atomically: true, encoding: .utf8)
+            try display(patch)
+        }
+    }
+    func save() {
+        attempt {
+            draft.savedAt = Date.now.ISO8601Format()
+            try session.save(draft, "drafts.json")
+        }
+    }
+    func add(_ note: Note) {
+        var updated = note
+        updated.updatedAt = Date.now.ISO8601Format()
+        if let i = draft.comments.firstIndex(where: { $0.id == note.id }) {
+            draft.comments[i] = updated
+        } else { draft.comments.append(updated) }
+        composer = nil
+        save()
+    }
+    func submit() {
+        attempt {
+            try session.save(draft, "drafts.json")
+            try session.finish(draft)
+            if session.options.copyToClipboard {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(draft.markdown, forType: .string)
+            }
+            submitted = true
+            NSApp.terminate(nil)
+        }
+    }
+}

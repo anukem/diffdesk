@@ -1,0 +1,353 @@
+import Foundation
+
+package func command(_ tool: String, _ arguments: [String], root: String, input: Data? = nil) throws -> String {
+    let task = Process(), output = Pipe()
+    task.executableURL = URL(filePath: "/usr/bin/env")
+    task.arguments = [tool] + arguments
+    task.currentDirectoryURL = URL(filePath: root)
+    task.standardOutput = output
+    task.standardInput = FileHandle.nullDevice
+    let temp = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+    defer { try? FileManager.default.removeItem(at: temp) }
+    if let input {
+        let url = temp.appending(path: "input")
+        try input.write(to: url)
+        task.standardInput = try FileHandle(forReadingFrom: url)
+    }
+    let log = temp.appending(path: "error")
+    try Data().write(to: log)
+    task.standardError = try FileHandle(forWritingTo: log)
+    try task.run()
+    let data = output.fileHandleForReading.readDataToEndOfFile()
+    task.waitUntilExit()
+    guard task.terminationStatus == 0 else {
+        let detail = try String(contentsOf: log, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+        // Claude print mode returns errors such as expired login on stdout.
+        if tool == "claude" {
+            let message = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !message.isEmpty { throw Failure(message) }
+        }
+        throw Failure(detail.isEmpty ? "\(tool) failed (\(task.terminationStatus))" : detail)
+    }
+    return String(decoding: data, as: UTF8.self)
+}
+
+package struct Pull: Codable, Identifiable {
+    package let number: Int
+    package let title, url, state, headRefName, baseRefName, updatedAt: String
+    package let reviewDecision, body, headRefOid, baseRefOid, mergeStateStatus: String?
+    package let author: ThreadInfo.Comment.Author?
+    package let createdAt: String?
+    package let comments: [ThreadInfo.Comment]?
+    package let isDraft: Bool
+    package let isCrossRepository: Bool?
+    package let additions, deletions: Int?
+    package struct Check: Codable {
+        package let name, context, conclusion, status, state: String?
+        package var label: String { "\(name ?? context ?? "Check"): \(conclusion?.isEmpty == false ? conclusion! : status ?? state ?? "Pending")" }
+    }
+    package let statusCheckRollup: [Check]?
+    package var id: Int { number }
+    package var displayTitle: String {
+        guard let prefix = title.prefixMatch(of: #/^(?:feat|fix|chore|docs|refactor|test|perf|build|ci|style|revert)(?:\([^)]+\))?!?:\s+/#),
+              prefix.range.upperBound < title.endIndex else { return title }
+        let subject = title[prefix.range.upperBound...]
+        return subject.prefix(1).uppercased() + subject.dropFirst()
+    }
+
+    package var descriptionMarkdown: String {
+        (body ?? "").replacing(#/(?s)<!--\s*devin-bot-banner-begin\s*-->.*?<!--\s*devin-bot-banner-end\s*-->/#, with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    package var group: String {
+        switch state {
+        case "MERGED": "Merged"
+        case "CLOSED": "Closed"
+        default: isDraft ? "Draft" : mergeStateStatus == "CLEAN" && reviewDecision == "APPROVED" ? "Ready to merge" : reviewDecision?.isEmpty == false ? "In review" : "Open"
+        }
+    }
+    package var issue: String? {
+        (title + " " + headRefName + " " + (body ?? "")).firstMatch(of: #/\bENG-\d+\b/#).map { String($0.output) }
+    }
+    package var repo: String { url.components(separatedBy: "/").dropFirst(3).prefix(2).joined(separator: "/") }
+}
+
+package struct ThreadInfo: Codable, Identifiable, Equatable {
+    package let id, path: String
+    package let line, originalLine, startLine, originalStartLine: Int?
+    package let diffSide: String
+    package var lineLabel: String {
+        let end = line ?? originalLine ?? 0
+        guard let first = startLine ?? originalStartLine, first != end else { return "\(end)" }
+        return "\(first)–\(end)"
+    }
+    package func matches(_ row: Row) -> Bool {
+        guard !isOutdated, let line else { return false }
+        return diffSide == "LEFT" ? row.old == line : row.new == line
+    }
+    package let isResolved, isOutdated: Bool
+    package struct Comment: Codable, Identifiable, Equatable {
+        package struct Author: Codable, Equatable { package let login: String }
+        package let id, body: String
+        package let author: Author?
+        package let createdAt: String?
+        /// Missing in threads cached before deletion was supported.
+        package let viewerCanDelete: Bool?
+        package struct Reaction: Codable, Equatable {
+            package struct Count: Codable, Equatable { package let totalCount: Int }
+            package let content: String
+            package let viewerHasReacted: Bool
+            package let reactors: Count
+
+            private enum Keys: String, CodingKey { case content, viewerHasReacted, reactors, users }
+
+            /// `gh pr view` reports the count as `users` and omits `viewerHasReacted`. Review threads use GraphQL names.
+            package init(from decoder: Decoder) throws {
+                let values = try decoder.container(keyedBy: Keys.self)
+                content = try values.decode(String.self, forKey: .content)
+                viewerHasReacted = try values.decodeIfPresent(Bool.self, forKey: .viewerHasReacted) ?? false
+                reactors = try values.decodeIfPresent(Count.self, forKey: .reactors)
+                    ?? values.decodeIfPresent(Count.self, forKey: .users) ?? Count(totalCount: 0)
+            }
+
+            package func encode(to encoder: Encoder) throws {
+                var values = encoder.container(keyedBy: Keys.self)
+                try values.encode(content, forKey: .content)
+                try values.encode(viewerHasReacted, forKey: .viewerHasReacted)
+                try values.encode(reactors, forKey: .reactors)
+            }
+            package static let emoji = [
+                "THUMBS_UP": "👍", "THUMBS_DOWN": "👎", "LAUGH": "😄", "HOORAY": "🎉",
+                "CONFUSED": "😕", "HEART": "❤️", "ROCKET": "🚀", "EYES": "👀"
+            ]
+            package static let order = ["THUMBS_UP", "THUMBS_DOWN", "LAUGH", "HOORAY", "CONFUSED", "HEART", "ROCKET", "EYES"]
+        }
+        package let reactionGroups: [Reaction]?
+        package var isDevin: Bool {
+            author?.login == "devin-ai-integration" || author?.login == "devin-ai-integration[bot]"
+        }
+        package var displayBody: String {
+            guard isDevin else { return body }
+            let text = body
+                .replacing(#/(?s)<!--\s*devin-review-comment\b.*?-->/#, with: "")
+                .replacing(#/(?s)<!--\s*devin-review-badge-begin\s*-->.*?<!--\s*devin-review-badge-end\s*-->/#, with: "")
+                .replacing(#/\s*---\s*\*?Was this helpful\? React with [^\n]+to provide feedback\.\*?\s*$/#, with: "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            return text.isEmpty ? body : text
+        }
+    }
+    package struct Comments: Codable, Equatable { package let nodes: [Comment] }
+    package let comments: Comments
+}
+
+package struct ReviewQueue: Codable {
+    package let direct: [Pull]
+    package let teams: [Pull]
+
+    package init(direct: [Pull], combined: [Pull]) {
+        self.direct = direct
+        let personal = Set(direct.map(\.url))
+        teams = combined.filter { !personal.contains($0.url) }
+    }
+}
+
+/// What the inbox needs beyond the list query. GitHub times out when asked for every check of 100 PRs.
+package struct PullStatus: Codable, Equatable {
+    /// The rolled-up check state: SUCCESS, FAILURE, ERROR, PENDING or EXPECTED.
+    package let checks: String?
+    /// A person, not a bot, has reviewed.
+    package let reviewed: Bool
+    package init(checks: String?, reviewed: Bool) {
+        self.checks = checks
+        self.reviewed = reviewed
+    }
+}
+
+package struct Remote {
+    package let root: String
+    package init(_ root: String) { self.root = root }
+    private let fields = "number,title,url,state,headRefName,baseRefName,updatedAt,reviewDecision,isDraft,isCrossRepository"
+
+    func read<T: Decodable>(_ args: [String]) throws -> T {
+        let result = try command("gh", args, root: root)
+        return try JSONDecoder().decode(T.self, from: Data(result.utf8))
+    }
+    package func reviewQueue() async throws -> ReviewQueue {
+        // A busy team can fill the combined result before any direct requests appear.
+        async let direct = inbox("Direct")
+        async let combined = inbox("To review")
+        return try await ReviewQueue(direct: direct, combined: combined)
+    }
+    package func inbox(_ filter: String) throws -> [Pull] {
+        let requests = filter == "Direct" || filter == "To review"
+        var args = ["pr", "list", "--state", requests ? "open" : "all", "--limit", "100", "--json", fields + ",mergeStateStatus"]
+        switch filter {
+        case "Created": args += ["--author", "@me"]
+        case "Direct": args += ["--search", "user-review-requested:@me"]
+        case "To review": args += ["--search", "review-requested:@me"]
+        default: break
+        }
+        return try read(args)
+    }
+    /// Check state and human reviews for open pull requests, keyed by URL.
+    package func statuses(_ pulls: [Pull]) throws -> [String: PullStatus] {
+        var result: [String: PullStatus] = [:]
+        for (repo, list) in Dictionary(grouping: pulls.filter { $0.state == "OPEN" }, by: \.repo) {
+            let name = repo.split(separator: "/")
+            guard name.count == 2 else { continue }
+            for start in stride(from: 0, to: list.count, by: 50) {
+                let batch = list[start..<min(start + 50, list.count)]
+                let fields = batch.map {
+                    "p\($0.number):pullRequest(number:\($0.number)){commits(last:1){nodes{commit{statusCheckRollup{state}}}} latestReviews(first:20){nodes{author{__typename}}}}"
+                }.joined(separator: " ")
+                let query = "query($owner:String!,$name:String!){repository(owner:$owner,name:$name){\(fields)}}"
+                let output = try command("gh", ["api", "graphql", "-f", "query=\(query)", "-f", "owner=\(name[0])", "-f", "name=\(name[1])"], root: root)
+                let found = Remote.statuses(from: Data(output.utf8))
+                for pull in batch { result[pull.url] = found[pull.number] }
+            }
+        }
+        return result
+    }
+
+    package static func statuses(from data: Data) -> [Int: PullStatus] {
+        struct Response: Decodable {
+            struct Entry: Decodable {
+                struct Commits: Decodable {
+                    struct Node: Decodable {
+                        struct Commit: Decodable {
+                            struct Rollup: Decodable { let state: String }
+                            let statusCheckRollup: Rollup?
+                        }
+                        let commit: Commit
+                    }
+                    let nodes: [Node]
+                }
+                struct Reviews: Decodable {
+                    struct Node: Decodable {
+                        struct Author: Decodable { let __typename: String }
+                        let author: Author?
+                    }
+                    let nodes: [Node]
+                }
+                let commits: Commits
+                let latestReviews: Reviews
+            }
+            struct Body: Decodable { let repository: [String: Entry?] }
+            let data: Body
+        }
+        guard let response = try? JSONDecoder().decode(Response.self, from: data) else { return [:] }
+        var result: [Int: PullStatus] = [:]
+        for (key, entry) in response.data.repository {
+            guard let entry, let number = Int(key.dropFirst()) else { continue }
+            result[number] = PullStatus(checks: entry.commits.nodes.first?.commit.statusCheckRollup?.state,
+                                        reviewed: entry.latestReviews.nodes.contains { $0.author?.__typename == "User" })
+        }
+        return result
+    }
+
+    package func detail(_ number: Int) throws -> Pull {
+        try read(["pr", "view", "\(number)", "--json", fields + ",body,headRefOid,baseRefOid,statusCheckRollup,mergeStateStatus,author,createdAt,comments,additions,deletions"])
+    }
+    /// A pull request's revision and diff, fetched but not yet written to a session.
+    package struct Prepared {
+        package let source: Source
+        package let patch: String
+        package func session(options: Options = Options()) throws -> Session {
+            try Session(source: source, options: options, patch: patch)
+        }
+    }
+
+    package func session(_ number: Int, options: Options = Options(), listing: Pull? = nil, expectedURL: String? = nil) throws -> Session {
+        try prepare(number, listing: listing, expectedURL: expectedURL).session(options: options)
+    }
+
+    /// Does the slow part of opening a pull request: its details, any missing commits, and the diff.
+    package func prepare(_ number: Int, listing: Pull? = nil, expectedURL: String? = nil, cache: ReviewCache? = nil) throws -> Prepared {
+        let cache = cache ?? ReviewCache(root: root)
+        let key = "pr-\(number)"
+        let pull: Pull
+        if let cached: Pull = cache?.read(key, maxAge: 120),
+           listing == nil || (listing?.url == cached.url && listing?.updatedAt == cached.updatedAt) {
+            pull = cached
+        } else {
+            pull = try detail(number)
+            cache?.save(pull, as: key)
+        }
+        if let expected = expectedURL ?? listing?.url, pull.url != expected {
+            throw Failure("Run from the PR's repository")
+        }
+        guard let base = pull.baseRefOid, let head = pull.headRefOid else { throw Failure("Missing PR revision") }
+        var source = Source()
+        source.repoRoot = root
+        source.workingDirectory = root
+        source.range = "\(base)...\(head)"
+        source.pull = pull
+        for sha in [base, head] where (try? git(["cat-file", "-e", sha], in: root)) == nil {
+            let origin = try git(["remote","get-url","origin"], in: root).trimmingCharacters(in: .newlines)
+            let matches = ["git@github.com:", "https://github.com/", "ssh://git@github.com/"].contains { prefix in
+                origin == prefix + pull.repo || origin == prefix + pull.repo + ".git"
+            }
+            let url = matches ? "origin" : "https://github.com/\(pull.repo).git"
+            _ = try command("git", ["fetch", "--no-tags", "--no-write-fetch-head", url, sha], root: root)
+        }
+        return Prepared(source: source, patch: try source.diff())
+    }
+    package func threads(_ pull: Pull) throws -> [ThreadInfo] {
+        let query = """
+        query($owner:String!,$repo:String!,$number:Int!,$endCursor:String){
+          repository(owner:$owner,name:$repo){pullRequest(number:$number){
+            reviewThreads(first:100,after:$endCursor){pageInfo{hasNextPage endCursor}
+              nodes{id path line originalLine startLine originalStartLine diffSide isResolved isOutdated comments(first:100){nodes{id body createdAt viewerCanDelete author{login} reactionGroups{content viewerHasReacted reactors{totalCount}}}}}
+            }
+          }}
+        }
+        """
+        let parts = pull.repo.components(separatedBy: "/")
+        let result = try command("gh", ["api","graphql","--paginate","-f","query=\(query)","-f","owner=\(parts[0])",
+                                        "-f","repo=\(parts[1])","-F","number=\(pull.number)","--jq",".data.repository.pullRequest.reviewThreads.nodes[] | @json"], root: root)
+        return try result.split(separator: "\n").map { try JSONDecoder().decode(ThreadInfo.self, from: Data($0.utf8)) }
+    }
+    package func stackCandidates(_ repo: String) throws -> [Pull] {
+        try read(["pr", "list", "-R", repo, "--state", "open", "--limit", "5000", "--json", fields + ",author,additions,deletions"])
+    }
+    package func stack(_ pull: Pull) throws -> [Pull] {
+        try Self.stack(pull, among: stackCandidates(pull.repo))
+    }
+    package static func stack(_ pull: Pull, among open: [Pull]) -> [Pull] {
+        guard let current = open.first(where: { $0.url == pull.url }), current.isCrossRepository != true else { return [pull] }
+        let candidates = open.filter { $0.isCrossRepository != true && $0.repo == pull.repo }.sorted { $0.number < $1.number }
+        let parents = Dictionary(grouping: candidates, by: \.headRefName)
+        let children = Dictionary(grouping: candidates, by: \.baseRefName)
+        var root = current
+        var visited = Set<Int>()
+        while let matches = parents[root.baseRefName], matches.count == 1, let parent = matches.first {
+            guard visited.insert(root.number).inserted else { return [pull] }
+            root = parent
+        }
+        // Traverse from the base so switching to a sibling never renumbers the stack.
+        var result = [Pull]()
+        var pending = [root]
+        visited.removeAll()
+        while let node = pending.popLast(), visited.insert(node.number).inserted {
+            result.append(node)
+            if parents[node.headRefName]?.count == 1 {
+                pending.append(contentsOf: (children[node.headRefName] ?? []).reversed())
+            }
+        }
+        return result
+    }
+    package func graphite() throws -> [String] {
+        let log = try command("gt", ["log","--stack","--no-interactive"], root: root)
+        return log.matches(of: #/(?m)^[│ ]*[◯◉●] ([^\s]+)/#).map { String($0.1) }
+    }
+    package func branch(_ name: String, options: Options = Options()) throws -> Session {
+        let info = try command("gt", ["info",name,"--no-interactive"], root: root)
+        guard let parent = info.firstMatch(of: #/(?m)^Parent: (\S+)/#)?.1 else { throw Failure("No Graphite parent for \(name)") }
+        var source = Source()
+        source.repoRoot = root
+        source.workingDirectory = root
+        source.range = "\(parent)...\(name)"
+        return try Session(source: source, options: options, patch: source.diff())
+    }
+}

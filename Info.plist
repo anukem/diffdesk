@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key><string>Diffdesk Native</string>
+    <key>CFBundleIdentifier</key><string>dev.atelier.diffdesk.native</string>
+    <key>CFBundleExecutable</key><string>DiffdeskApp</string>
+    <key>CFBundleIconFile</key><string>Diffdesk.icns</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleVersion</key><string>1</string>
+    <key>LSMinimumSystemVersion</key><string>14.0</string>
+</dict>
+</plist>

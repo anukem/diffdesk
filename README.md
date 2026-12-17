@@ -1,0 +1,140 @@
+# Diffdesk Native
+
+Build on macOS 14+ with Swift 5.10 or later. `make build` assembles and signs
+`.build/Diffdesk.app` without installing it. `make test` runs the core checks
+with the Command Line Tools, without XCTest.
+
+For a standalone design audit, run `make catalog && open ".build/Diffdesk Design.app"`
+or `swift run DesignCatalog`. The catalog and review app import the same
+`DiffdeskDesign` SwiftUI components and bundled fonts. The interface uses
+Inter and code uses Geist Mono. Both are bundled.
+The catalog uses local fixtures only. Choose a width and Light, Dark, or Both
+to compare states. The reset button clears the preview's interactions.
+
+Use [Design rules](Sources/DesignCatalog/DesignRules.md) to review changes.
+The catalog displays this same document under Foundations > Design rules.
+
+```sh
+cd ~/code/diffdesk
+make build
+native="$PWD/.build/Diffdesk.app/Contents/MacOS/diffdesk"
+cd /path/to/repository
+"$native" HEAD^..HEAD
+"$native" pr 92
+"$native" stack
+```
+
+Launch through the CLI, not Finder. Use no arguments for unstaged changes,
+`--staged` for the index, `--all` for tracked changes against HEAD, a Git
+range, a patch path, or `-` for stdin. `--no-wait` detaches the launcher.
+
+Click an identifier in the diff or file viewer to open References. Matches
+show two lines of surrounding code, grouped by file, with tests collapsed.
+Use Cmd-G and Shift-Cmd-G to step through matches, click a line number to
+open the file, or press Escape to dismiss the panel. Follow other
+identifiers in the preview recursively and use Cmd-[ and Cmd-] to retrace
+the trail. Lookup uses `git grep` on the right side (working tree, index or
+reviewed commit), not an LSP. Results can include unrelated names or miss
+overloads. Word highlights compare adjacent edits; move links match unique
+unchanged lines within a file.
+
+Hover a line number to show its + handle. Click it to comment on that line,
+or drag across line numbers within a hunk to comment on a range. You can also
+Shift-click the first line and click the last. In a PR, Comment posts the
+comment to GitHub right away (Cmd-Return) and Add to review keeps it as a draft for your
+review. Local reviews save comments as notes.
+Use the pencil to edit working-tree lines. Cmd-F searches
+diff rows. Overview opens the summary and submits a local Markdown or `--json`
+export. Drafts and receipts use `~/.diffdesk/sessions`; reviewed files share
+`~/.diffdesk/review-state.json` with the original app.
+
+## Connected reviews
+
+Run `pr <number|url>` in the corresponding checkout with `gh` authenticated.
+Missing commits are fetched without checking out the branch. Cmd-\\ toggles
+the inbox. Pick a review to open another tab. To review lists personal
+requests first, then team requests, with no duplicates. GitHub returns up
+to 100 results per search (direct and combined). PR stack follows base/head
+branch names among up to 500 open PRs.
+
+The inbox shows one line per pull request: state icon, title, check state
+and age. Hover a row for its number. "In review" means a person, not a bot,
+has reviewed. Merged and Closed start collapsed. All pull requests, Graphite
+and PR stack are in the filter menu.
+
+Diffdesk prepares up to 30 pull requests in the background so they open
+quickly: the current stack first, then reviews requested from you, the
+loaded list, and team requests. Preparing fetches details, missing commits,
+the diff and threads. After a merge or review, the PR's status reloads and a
+short confirmation appears at the bottom of the review.
+
+Diffdesk caches inbox results, PR details and threads under the current
+user's macOS Caches directory, scoped to the checkout and GitHub account.
+It reuses results for two minutes. Older inbox and thread snapshots (up to
+one day old) stay visible while refreshing. Refresh in Reviews or Refresh
+comments in the ellipsis menu bypasses the timer. GitHub writes always
+verify the live PR head. Disk caching is disabled for environment tokens.
+Graphite uses `gt log --stack` and `gt info`; `stack` starts on a tracked
+branch with a parent. Tabs retain drafts. Local export closes the whole app;
+the CLI waits for the original review.
+
+Click the Linear icon below Home and enter a read-only personal API key
+from Linear's Settings > Security & access. Diffdesk saves the key in macOS
+Keychain and lists all tickets assigned to that account in the workspace,
+including archived tickets. Search by ID, title, or status. Click a ticket
+to read its description and up to 100 comments inside Diffdesk. Click
+Review to return to the diff.
+
+Diffdesk reads the Linear key once per app process and never writes it to
+the review cache. On a trusted build, choose **Always Allow** in the macOS
+Keychain prompt to remember access. Ad-hoc signatures change after rebuilds.
+For a stable local signature, use Keychain Access > Certificate Assistant >
+Create a Certificate, name it `Diffdesk Local`, and choose Self Signed Root
+and Code Signing. `make build` uses that identity when valid, otherwise it
+signs ad hoc. To select an existing identity, use `make build SIGN_IDENTITY="name or SHA-1"`.
+
+The ellipsis menu offers five syntax themes and dark mode. Use Shift-Cmd-D
+to switch between dark and light. Both settings persist.
+
+Cmd-+ (or Cmd-=) and Cmd-- resize text across the workspace and all tabs.
+Cmd-0 resets to the 8 pt baseline. Diffdesk remembers the zoom level between launches.
+
+Cmd-K opens quick actions, including approval and copying a branch name or
+Graphite PR link. Cmd-P searches changed files. Use arrows and Return to
+select a result, or Escape to dismiss.
+
+Cmd-O searches Git-tracked files, including unchanged files. The read-only
+viewer uses the PR head, selected commit, index, or working tree. Click a
+symbol for definitions and references. Enter `:42` in Find to jump to line 42.
+Cmd-P lists the changed files and their dependencies: files that declare a
+name the changed lines use, and files that use a function or type the change
+touches. It then repeats that one more level: what those declarations use,
+and what uses the callers. Indirect files are listed after direct ones and
+name the symbol that led to them. Other files do not appear, so use Cmd-O
+for those. Diffdesk traces dependencies in the background when a review
+opens and caches the result per PR revision. The trace matches names with
+`git grep`. It skips names declared in more than three files, so it can miss
+overloads and include an unrelated file that declares the same name.
+
+The viewer requests type information and definitions from installed language
+servers on PATH (SourceKit-LSP, clangd, rust-analyzer, kotlin-lsp or
+kotlin-language-server, typescript-language-server, gopls, pyright-langserver).
+Servers receive the displayed file but index dependencies from the checkout.
+Without a server, the viewer shows Git-based symbol matches only.
+
+Overview shows the description, discussion and commits above the diff.
+Choose Review to write a summary, publish or export. Comments and replies
+post immediately. Use the trash icon on your own comment to delete it.
+Click a reaction to toggle yours, or the face icon to add one.
+Deleting, resolving, reviewing and merging ask for confirmation. New range
+notes publish both endpoints. Resolved
+threads start collapsed. Thread history loads up to 100 comments per thread.
+Reopen a PR to refresh its revision. Commit filters are read-only. Edit
+before annotating: local notes do not follow edits.
+
+Drag across line numbers within a hunk and choose Add to Chat or Comment.
+Option-click or Option-drag attaches lines directly. Expand a selection to
+preview it or remove it with the x before sending.
+
+Chat uses `claude` on PATH. Asking a question includes the diff (including
+folded files), prior messages and open source preview. It never runs automatically.
