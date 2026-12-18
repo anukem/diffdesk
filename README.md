@@ -1,5 +1,26 @@
 # Diffdesk Native
 
+## Setup
+
+Clone the repository, then build and link the command:
+
+```sh
+git clone https://github.com/anukem/diffdesk.git
+cd diffdesk
+make build
+mkdir -p ~/.local/bin
+ln -sf "$PWD/.build/Diffdesk.app/Contents/MacOS/diffdesk" ~/.local/bin/diffdesk
+```
+
+Then run `diffdesk` in any Git checkout. You need macOS 14 or later and the Xcode Command
+Line Tools (`xcode-select --install`). Pull requests also need the GitHub CLI, signed in with
+`gh auth login`.
+
+If you use a coding agent, open the clone in it and ask it to "set up Diffdesk". `AGENTS.md`
+has the steps it follows, including the checks and the optional tools.
+
+## Building
+
 Build on macOS 14+ with Swift 5.10 or later. `make build` assembles and signs
 `.build/Diffdesk.app` without installing it. `make test` runs the core checks
 with the Command Line Tools, without XCTest.
