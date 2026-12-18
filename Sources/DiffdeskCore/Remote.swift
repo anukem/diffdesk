@@ -33,17 +33,20 @@ package func command(_ tool: String, _ arguments: [String], root: String, input:
     return String(decoding: data, as: UTF8.self)
 }
 
-package struct Pull: Codable, Identifiable {
+package struct Pull: Codable, Identifiable, Equatable {
     package let number: Int
     package let title, url, state, headRefName, baseRefName, updatedAt: String
-    package let reviewDecision, body, headRefOid, baseRefOid, mergeStateStatus: String?
+    package let reviewDecision, body, mergeStateStatus: String?
+    /// The reviewed commit. Mutable only so a status refresh can keep the pinned revision.
+    package var headRefOid, baseRefOid: String?
     package let author: ThreadInfo.Comment.Author?
     package let createdAt: String?
     package let comments: [ThreadInfo.Comment]?
     package let isDraft: Bool
+    package let reviews: [ReviewPost]?
     package let isCrossRepository: Bool?
     package let additions, deletions: Int?
-    package struct Check: Codable {
+    package struct Check: Codable, Equatable {
         package let name, context, conclusion, status, state: String?
         package var label: String { "\(name ?? context ?? "Check"): \(conclusion?.isEmpty == false ? conclusion! : status ?? state ?? "Pending")" }
     }
@@ -72,6 +75,13 @@ package struct Pull: Codable, Identifiable {
     }
     package var repo: String { url.components(separatedBy: "/").dropFirst(3).prefix(2).joined(separator: "/") }
     package var graphiteURL: String { "https://app.graphite.dev/github/pr/\(repo)/\(number)" }
+}
+
+/// A submitted review's summary, which GitHub shows in the conversation. Without it,
+/// replies to a review read as context-free comments.
+package struct ReviewPost: Codable, Equatable {
+    package let id, body, state, submittedAt: String?
+    package let author: ThreadInfo.Comment.Author?
 }
 
 package struct ThreadInfo: Codable, Identifiable, Equatable {
@@ -125,6 +135,8 @@ package struct ThreadInfo: Codable, Identifiable, Equatable {
             package static let order = ["THUMBS_UP", "THUMBS_DOWN", "LAUGH", "HOORAY", "CONFUSED", "HEART", "ROCKET", "EYES"]
         }
         package let reactionGroups: [Reaction]?
+        /// Set when this entry is a review summary rather than an issue comment: APPROVED, CHANGES_REQUESTED, …
+        package var reviewState: String?
         package var isDevin: Bool {
             author?.login == "devin-ai-integration" || author?.login == "devin-ai-integration[bot]"
         }
@@ -145,11 +157,21 @@ package struct ThreadInfo: Codable, Identifiable, Equatable {
 package struct ReviewQueue: Codable {
     package let direct: [Pull]
     package let teams: [Pull]
+    /// Open pull requests you have already reviewed. A new direct request moves one back to `direct`.
+    package let reviewed: [Pull]
 
-    package init(direct: [Pull], combined: [Pull]) {
+    package init(direct: [Pull], combined: [Pull], reviewed: [Pull] = []) {
         self.direct = direct
         let personal = Set(direct.map(\.url))
-        teams = combined.filter { !personal.contains($0.url) }
+        self.reviewed = reviewed.filter { !personal.contains($0.url) }
+        let done = Set(reviewed.map(\.url))
+        teams = combined.filter { !personal.contains($0.url) && !done.contains($0.url) }
+    }
+
+    /// The queue after you review a waiting pull request, before GitHub's search catches up.
+    package func reviewing(_ url: String) -> ReviewQueue {
+        guard let pull = (direct + teams).first(where: { $0.url == url }) else { return self }
+        return ReviewQueue(direct: direct.filter { $0.url != url }, combined: teams, reviewed: [pull] + reviewed)
     }
 }
 
@@ -178,15 +200,17 @@ package struct Remote {
         // A busy team can fill the combined result before any direct requests appear.
         async let direct = inbox("Direct")
         async let combined = inbox("To review")
-        return try await ReviewQueue(direct: direct, combined: combined)
+        async let reviewed = inbox("Reviewed")
+        return try await ReviewQueue(direct: direct, combined: combined, reviewed: reviewed)
     }
     package func inbox(_ filter: String) throws -> [Pull] {
-        let requests = filter == "Direct" || filter == "To review"
+        let requests = ["Direct", "To review", "Reviewed"].contains(filter)
         var args = ["pr", "list", "--state", requests ? "open" : "all", "--limit", "100", "--json", fields + ",mergeStateStatus"]
         switch filter {
         case "Created": args += ["--author", "@me"]
         case "Direct": args += ["--search", "user-review-requested:@me"]
         case "To review": args += ["--search", "review-requested:@me"]
+        case "Reviewed": args += ["--search", "reviewed-by:@me -author:@me"]
         default: break
         }
         return try read(args)
@@ -248,7 +272,7 @@ package struct Remote {
     }
 
     package func detail(_ number: Int) throws -> Pull {
-        try read(["pr", "view", "\(number)", "--json", fields + ",body,headRefOid,baseRefOid,statusCheckRollup,mergeStateStatus,author,createdAt,comments,additions,deletions"])
+        try read(["pr", "view", "\(number)", "--json", fields + ",body,headRefOid,baseRefOid,statusCheckRollup,mergeStateStatus,author,createdAt,comments,additions,deletions,reviews"])
     }
     /// A pull request's revision and diff, fetched but not yet written to a session.
     package struct Prepared {

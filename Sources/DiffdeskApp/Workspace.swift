@@ -16,7 +16,7 @@ final class Workspace {
     }
 
     var tabs: [Review] { didSet { persist() } }
-    var current: Review { didSet { updateStack(); persist() } }
+    var current: Review { didSet { updateStack(); persist(); watch(current) } }
 
     /// Open pull request tabs, remembered per repository so a launch restores them.
     private struct Memory: Codable {
@@ -41,8 +41,10 @@ final class Workspace {
         Task {
             for item in items {
                 let session = try? await Task.detached(operation: { try remote.prepare(item.number, cache: cache).session() }).value
+                // A tab closed while it was still loading stays closed.
+                let wanted = restoring.contains { $0.url == item.url }
                 restoring.removeAll { $0.url == item.url }
-                if let session, !tabs.contains(where: { $0.session.source.pull?.url == item.url }),
+                if let session, wanted, !tabs.contains(where: { $0.session.source.pull?.url == item.url }),
                    let tab = try? Review(session, cache: cache) {
                     tabs.append(tab)
                 } else {
@@ -60,8 +62,20 @@ final class Workspace {
     var inbox: [Pull] = []
     var requests = ReviewQueue(direct: [], combined: []) {
         didSet {
-            loadStatuses(requests.direct + requests.teams)
+            loadStatuses(requests.direct + requests.teams + requests.reviewed)
             prefetch()
+        }
+    }
+    /// Moves a waiting pull request to Reviewed as soon as you review it here.
+    private func watch(_ tab: Review) {
+        tab.reviewed = { [weak self] url in
+            guard let self else { return }
+            requests = requests.reviewing(url)
+            cache?.save(requests, as: "To review")
+        }
+        tab.acted = { [weak self] in
+            guard let self else { return }
+            Task { await self.loadStack(force: true) }
         }
     }
     /// Open pull requests you created, once that list has loaded.
@@ -87,8 +101,11 @@ final class Workspace {
         Task {
             guard let found = try? await Task.detached(operation: { try remote.statuses(pulls) }).value,
                   !found.isEmpty else { return }
-            statuses.merge(found) { $1 }
-            cache?.save(statuses, as: "statuses")
+            let changed = found.contains { statuses[$0.key] != $0.value }
+            if changed {
+                statuses.merge(found) { $1 }
+                cache?.save(statuses, as: "statuses")
+            }
         }
     }
     private var candidates: [Pull] = [] { didSet { updateStack() } }
@@ -165,12 +182,46 @@ final class Workspace {
     var failure: String?
     let remote: Remote
 
+    /// One loop keeps everything live. Add an entry to `refreshItems` to refresh something new.
+    private var lastRefresh: [String: Date] = [:]
+    private func refreshItems() -> [(String, TimeInterval, () async -> Void)] {
+        [
+            ("threads", 30, {
+                if !self.tabs.isEmpty { await self.current.reloadThreads(force: false, quiet: true) }
+            }),
+            ("pull", 30, {
+                if !self.tabs.isEmpty { await self.current.refreshPull() }
+            }),
+            ("reviewers", 30, {
+                if !self.tabs.isEmpty { await self.current.reloadReviewers() }
+            }),
+            ("stack", 60, {
+                if !self.tabs.isEmpty { await self.loadStack() }
+            }),
+            ("queue", 60, { await self.refresh(quiet: true) }),
+        ]
+    }
+    private func startRefreshLoop() {
+        Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(15))
+                guard let self, !Task.isCancelled else { return }
+                for (name, interval, run) in refreshItems()
+                where -lastRefresh[name, default: .distantPast].timeIntervalSinceNow >= interval {
+                    lastRefresh[name] = Date()
+                    await run()
+                }
+            }
+        }
+    }
+
     init(_ review: Review) {
         tabs = [review]
         current = review
         inspector = review.session.source.pull != nil
         remote = Remote(review.source.repoRoot ?? FileManager.default.currentDirectoryPath)
         updateStack()
+        watch(review)
         cache = review.cache
         statuses = cache?.read("statuses") ?? [:]
         if let saved: [Pull] = cache?.read("Created") { createdCount = saved.filter { $0.state == "OPEN" }.count }
@@ -178,6 +229,7 @@ final class Workspace {
             requests = saved
             queueDate = cache?.timestamp(filter)
         }
+        startRefreshLoop()
         if cache != nil {
             restoreMemory(launch: review)
         } else {
@@ -202,6 +254,10 @@ final class Workspace {
         back.append(current)
         forward.removeAll()
         current = tab
+        Task {
+            await tab.reloadThreads(force: false, quiet: true)
+            await tab.refreshPull()
+        }
     }
     func navigate(backwards: Bool) {
         if backwards, let tab = back.popLast() {
@@ -212,7 +268,8 @@ final class Workspace {
             current = tab
         }
     }
-    func refresh(force: Bool = false) async {
+    /// `quiet` reloads like `force`, but without the progress indicator. The timer uses it.
+    func refresh(force: Bool = false, quiet: Bool = false) async {
         let mode = filter, remote = remote
         failure = nil
         loading = false
@@ -226,17 +283,17 @@ final class Workspace {
                 requests = saved
                 queueDate = cache?.timestamp(mode)
             }
-            if !force, let date = queueDate, -date.timeIntervalSinceNow < 120 { return }
+            if !force, !quiet, let date = queueDate, -date.timeIntervalSinceNow < 120 { return }
             loading = force || queueDate == nil
         } else if ["Created", "All"].contains(mode) {
             let saved: [Pull]? = cache?.read(mode)
-            if !force, let saved, let date = cache?.timestamp(mode), -date.timeIntervalSinceNow < 120 {
+            if !force, !quiet, let saved, let date = cache?.timestamp(mode), -date.timeIntervalSinceNow < 120 {
                 show(saved, mode: mode, cached: true)
                 return
             }
             show(saved ?? [], mode: mode, cached: true)
             loading = force || saved == nil
-        } else { loading = true }
+        } else { loading = !quiet }
         defer { if filter == mode { loading = false } }
         do {
             if mode == "To review" {
@@ -249,7 +306,7 @@ final class Workspace {
                 let list = try await Task.detached { try remote.graphite() }.value
                 if !Task.isCancelled && filter == mode { branches = list }
             } else if mode == "Stack" {
-                await loadStack(force: force)
+                await loadStack(force: force || quiet)
             } else {
                 let list = try await Task.detached { try remote.inbox(mode) }.value
                 if !Task.isCancelled && filter == mode {
@@ -293,17 +350,20 @@ final class Workspace {
             }
             do {
                 let tab = try Review(try await Task.detached(operation: session).value, cache: cache)
+                let first = tabs.isEmpty
                 tabs.append(tab)
-                visit(tab)
+                if first { current = tab } else { visit(tab) }
             } catch {
                 if alert { current.error = error.localizedDescription } else { failure = error.localizedDescription }
             }
         }
     }
     func close(_ review: Review) {
+        if let url = review.session.source.pull?.url { restoring.removeAll { $0.url == url } }
         tabs.removeAll { $0 === review }
         back.removeAll { $0 === review }
         forward.removeAll { $0 === review }
+        if tabs.isEmpty { back.removeAll(); forward.removeAll() }
         if current === review, let previous = back.popLast() ?? tabs.last { current = previous }
         if current.source.pull == nil && filter == "Stack" { filter = "To review" }
     }
@@ -333,6 +393,11 @@ struct WorkspaceView: View {
                                 .frame(maxHeight: .infinity, alignment: .top)
                                 .workspacePanel(dark: night)
                         }
+                        if space.tabs.isEmpty {
+                            reviews.frame(maxWidth: 560, maxHeight: .infinity)
+                                .workspacePanel(dark: night)
+                                .frame(maxWidth: .infinity).padding(.trailing, 6)
+                        } else {
                         ReviewView(review: review, inspector: $space.inspector, showActions: { space.palette = .actions }) { identifier in
                             linear.selected = identifier
                         }
@@ -347,6 +412,7 @@ struct WorkspaceView: View {
                                 }
                             }
                             .clipShape(RoundedRectangle(cornerRadius: 10))
+                        }
                     }
                     // The review stays underneath, so its scroll position and drafts survive a visit to Linear.
                     .disabled(showingLinear).accessibilityHidden(showingLinear)
@@ -457,19 +523,9 @@ struct WorkspaceView: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 2) {
                         ForEach(space.tabs, id: \.session.sessionId) { tab in
-                            HStack(spacing: 5) {
-                                Button { showingLinear = false; linear.selected = nil; space.visit(tab) } label: {
-                                    let pull = tab.session.source.pull
-                                    IconLabel(pull.map { "\($0.repo.split(separator: "/").last ?? "")#\($0.number)" } ?? tab.session.source.title,
-                                              icon: "arrow.triangle.branch")
-                                        .lineLimit(1).frame(maxWidth: 150, alignment: .leading).help(tab.session.source.title)
-                                }
-                                if tab !== space.tabs.first {
-                                    Button { space.close(tab) } label: { Icon("xmark") }
-                                }
-                            }.padding(.horizontal, 7).frame(minHeight: 22)
-                                .foregroundStyle(Color.primary.opacity(space.current === tab ? 0.92 : 0.63))
-                                .background(space.current === tab ? Color.primary.opacity(0.075) : .clear, in: RoundedRectangle(cornerRadius: 6))
+                            TabCell(tab: tab, current: space.current === tab,
+                                    visit: { showingLinear = false; linear.selected = nil; space.visit(tab) },
+                                    close: { space.close(tab) })
                         }
                     }
                 }.onChange(of: review.session.sessionId) { proxy.scrollTo(review.session.sessionId) }
@@ -520,6 +576,7 @@ struct WorkspaceView: View {
                     if space.filter == "To review" {
                         requestGroup("Requested from you", space.requests.direct)
                         requestGroup("Your teams", space.requests.teams)
+                        if !space.requests.reviewed.isEmpty { requestGroup("Reviewed by you", space.requests.reviewed) }
                     } else if space.filter == "Graphite" {
                         ForEach(space.branches, id: \.self) { name in
                             Button {
@@ -571,5 +628,31 @@ extension View {
             .clipShape(shape)
             .overlay(shape.strokeBorder(.primary.opacity(0.06)))
             .shadow(color: .black.opacity(0.045), radius: 2, y: 1)
+    }
+}
+
+/// One tab in the strip. The whole tab tints on hover rather than the label alone,
+/// and the close button stays hit-able inside the same region.
+private struct TabCell: View {
+    let tab: Review
+    let current: Bool
+    let visit: () -> Void
+    let close: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Button(action: visit) {
+                let pull = tab.session.source.pull
+                IconLabel(pull.map { "\($0.repo.split(separator: "/").last ?? "")#\($0.number)" } ?? tab.session.source.title,
+                          icon: "arrow.triangle.branch")
+                    .lineLimit(1).frame(maxWidth: 150, alignment: .leading).help(tab.session.source.title)
+            }.buttonStyle(.plain)
+            Button(action: close) { Icon("xmark") }.buttonStyle(.plain)
+        }.padding(.horizontal, 7).frame(minHeight: 22)
+            .foregroundStyle(Color.primary.opacity(current || hovered ? 0.92 : 0.63))
+            .background(Color.primary.opacity(current ? 0.075 : hovered ? 0.05 : 0), in: RoundedRectangle(cornerRadius: 6))
+            .contentShape(RoundedRectangle(cornerRadius: 6))
+            .onHover { hovered = $0 }
     }
 }

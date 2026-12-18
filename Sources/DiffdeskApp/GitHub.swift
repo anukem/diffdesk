@@ -12,7 +12,7 @@ extension Discussion {
             })
         self.init(thread: thread, inline: inline, posting: review.posting, expanded: expanded,
                   send: { review.perform(.reply(thread.id, $0)) },
-                  resolve: { review.pending = .resolve(thread.id, thread.isResolved) },
+                  resolve: { review.perform(.resolve(thread.id, thread.isResolved)) },
                   delete: { review.pending = .delete($0) },
                   react: { review.perform(.react($0, $1, $2)) }, jump: jump)
     }
@@ -76,9 +76,10 @@ enum GitHubAction: Identifiable {
 }
 
 extension Review {
-    func reloadThreads(force: Bool = true) async {
+    /// `quiet` reloads without the throttle and without surfacing failures. The timer uses it.
+    func reloadThreads(force: Bool = true, quiet: Bool = false) async {
         guard let pull = source.pull, let root = source.repoRoot else { return }
-        if !force, let date = threadsLoadedAt, -date.timeIntervalSinceNow < 120 { return }
+        if !force, !quiet, let date = threadsLoadedAt, -date.timeIntervalSinceNow < 120 { return }
         guard !fetchingThreads else {
             if force { refreshAfterFetch = true }
             return
@@ -90,7 +91,7 @@ extension Review {
             threadsLoadedAt = Date()
             cache?.save(result, as: threadKey)
         } catch {
-            if force || threadsLoadedAt == nil { self.error = error.localizedDescription }
+            if !quiet, force || threadsLoadedAt == nil { self.error = error.localizedDescription }
         }
         fetchingThreads = false
         if refreshAfterFetch {
@@ -111,15 +112,31 @@ extension Review {
             save()
         }
         composer = nil
+        reviewed?(pull.url)
         receipt = "Post comment succeeded"
         await reloadThreads()
         return nil
     }
     /// Reloads the PR so its state, review decision and checks reflect what just happened.
+    /// Reloads state, checks and the review decision. The diff stays pinned to the commit the
+    /// review opened at, so posting keeps its "PR changed" guard. Reopen the PR for the new revision.
+    func reloadReviewers() async {
+        guard let pull = source.pull, let root = source.repoRoot else { return }
+        let entries = try? await Task.detached(operation: { try Remote(root).reviewers(pull.url).entries }).value
+        if let entries {
+            // A quiet refresh often changes nothing, and replacing observed state costs a layout pass.
+            if entries != reviewerEntries { reviewerEntries = entries }
+            reviewersFailed = false
+        }
+        else { reviewersFailed = reviewerEntries == nil }
+    }
+
     func refreshPull() async {
         guard let pull = source.pull, let root = source.repoRoot,
-              let fresh = try? await Task.detached(operation: { try Remote(root).detail(pull.number) }).value else { return }
-        source.pull = fresh
+              var fresh = try? await Task.detached(operation: { try Remote(root).detail(pull.number) }).value else { return }
+        fresh.headRefOid = pull.headRefOid
+        fresh.baseRefOid = pull.baseRefOid
+        if fresh != pull { source.pull = fresh }
         cache?.save(fresh, as: "pr-\(pull.number)")
     }
     func perform(_ action: GitHubAction) {
@@ -130,13 +147,19 @@ extension Review {
             do {
                 try await Task.detached { try action.perform(pull, root: root) }.value
                 if case .review = action { published = true }
+                switch action {
+                case .review, .reply, .comment: reviewed?(pull.url)
+                default: break
+                }
                 // A reaction shows on the comment itself, so it needs no receipt.
                 if case .react = action {} else { receipt = "\(action.id) succeeded" }
                 switch action {
                 case .merge, .review: await refreshPull()
                 default: break
                 }
+                await reloadReviewers()
                 await reloadThreads()
+                acted?()
             } catch { self.error = error.localizedDescription }
         }
     }

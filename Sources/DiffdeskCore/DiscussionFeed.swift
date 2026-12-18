@@ -9,8 +9,15 @@ package struct DiscussionFeed {
     package private(set) var activity: [ThreadInfo.Comment] = []
     package private(set) var issues: [Issue] = []
 
-    package init(_ comments: [ThreadInfo.Comment]) {
-        for comment in comments.sorted(by: { ($0.createdAt ?? "") < ($1.createdAt ?? "") }) {
+    package init(_ comments: [ThreadInfo.Comment], reviews: [ReviewPost]? = nil) {
+        var all = comments
+        for review in reviews ?? [] {
+            guard let body = review.body, !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  let id = review.id else { continue }
+            all.append(ThreadInfo.Comment(id: id, body: body, author: review.author, createdAt: review.submittedAt,
+                                          viewerCanDelete: false, reactionGroups: nil, reviewState: review.state))
+        }
+        for comment in all.sorted(by: { ($0.createdAt ?? "") < ($1.createdAt ?? "") }) {
             let body = comment.body
             let login = comment.author?.login.lowercased().replacingOccurrences(of: "[bot]", with: "")
             let linear = login == "linear-code" || body.contains("<!-- linear-linkback -->")

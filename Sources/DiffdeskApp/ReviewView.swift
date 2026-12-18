@@ -76,7 +76,6 @@ struct ReviewView: View {
             return Alert(title: Text("\(action.id)?"), message: Text([review.source.pull?.url ?? "", summary].filter { !$0.isEmpty }.joined(separator: "\n\n")),
                   primaryButton: .default(Text("Confirm")) { review.perform(action) }, secondaryButton: .cancel())
         }
-        .sheet(item: $review.composer) { note in Composer(review: review, note: note) }
         .alert("Diffdesk", isPresented: Binding(get: { review.error != nil }, set: { if !$0 { review.error = nil } })) {
             Button("OK") { review.error = nil }
         } message: { Text(review.error ?? "") }
@@ -99,6 +98,7 @@ struct ReviewView: View {
                 if showingReferences {
                     ReferenceControls(trail: review.trail) { review.trail.dismiss() }
                 } else {
+                    if review.source.pull != nil { reviewMenu }
                     Button { inspector = false } label: { Icon("sidebar.right") }
                         .buttonStyle(.hover).foregroundStyle(.secondary).help("Hide inspector")
                 }
@@ -109,36 +109,68 @@ struct ReviewView: View {
                 AssistantView(review: review, assistant: review.assistant)
             } else {
                 ReviewInfo(review: review)
-                Menu {
-                    Button("Write review…") { review.overview = true; review.writingReview = true }
-                    if review.source.pull?.state == "OPEN" {
-                        Button("Approve…") { review.pending = .review("APPROVE", review.draft) }
-                            .disabled(review.published)
-                        Divider()
-                        mergeOptions
-                    }
-                } label: { Text("Review changes") }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden)
-                .frame(maxWidth: .infinity, minHeight: 32)
-                .overlay {
-                    HStack {
-                        Text(review.posting ? "Submitting…" : "Review changes")
-                        Icon("chevron.down")
-                    }.uiFont(size: 12, weight: .medium).environment(\.interfaceSize, space.scaled(12))
-                        .frame(maxWidth: .infinity, minHeight: 32)
-                        .foregroundStyle(night ? Color.black : .white)
-                        .background(night ? Color.white : Color(white: 0.13), in: RoundedRectangle(cornerRadius: 7))
-                        .allowsHitTesting(false).accessibilityHidden(true)
-                }.hoverHighlight(radius: 7, inset: 0, tint: night ? .black : .white, strength: 2.5)
-                .disabled(review.posting).padding(16)
             }
+        }
+    }
+
+    private var reviewMenu: some View {
+        Menu {
+            Button { review.overview = true; review.writingReview = true } label: {
+                Label("Write review…", systemImage: "square.and.pencil")
+            }
+            if review.source.pull?.state == "OPEN" {
+                Button { review.pending = .review("APPROVE", review.draft) } label: {
+                    Label("Approve…", systemImage: "checkmark")
+                }.disabled(review.published || ownPull)
+                    .help(ownPull ? "You can't approve your own pull request" : "")
+                Divider()
+                mergeOptions
+            }
+        } label: {
+            Icon("ellipsis").frame(width: 14, height: 14)
+        }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden)
+        .fixedSize()
+        .foregroundStyle(.secondary)
+        .help("Review changes")
+        .task {
+            if review.viewer == nil, let root = review.source.repoRoot {
+                review.viewer = try? await Task.detached {
+                    try command("gh", ["config", "get", "user", "--host", "github.com"], root: root)
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                }.value
+            }
+        }
+    }
+
+    private var ownPull: Bool {
+        guard let viewer = review.viewer, !viewer.isEmpty else { return false }
+        return review.source.pull?.author?.login == viewer
+    }
+
+    /// A merge is possible when the PR is open, not a draft, and GitHub doesn't report it
+    /// blocked or conflicted. A missing status means GitHub hasn't computed it, so stay enabled.
+    private var mergeBlockReason: String? {
+        guard let pull = review.source.pull else { return "Not a pull request" }
+        if pull.state != "OPEN" { return "The pull request is \(pull.state.lowercased())" }
+        if pull.isDraft { return "Draft pull requests can't be merged" }
+        switch pull.mergeStateStatus {
+        case "BLOCKED": return "Blocked by required checks or reviews"
+        case "DIRTY": return "Merge conflicts must be resolved first"
+        case "DRAFT": return "Draft pull requests can't be merged"
+        default: return nil
         }
     }
 
     private var mergeOptions: some View {
         Group {
-            Button("Enable auto-merge…") { review.pending = .merge(true) }
-            Button("Squash and merge…") { review.pending = .merge(false) }
+            Button { review.pending = .merge(true) } label: {
+                Label("Enable auto-merge…", systemImage: "bolt")
+            }.disabled(review.source.pull?.isDraft ?? false)
+                .help(review.source.pull?.isDraft == true ? "Draft pull requests can't use auto-merge" : "")
+            Button { review.pending = .merge(false) } label: {
+                Label("Squash and merge…", systemImage: "arrow.triangle.merge")
+            }.disabled(mergeBlockReason != nil).help(mergeBlockReason ?? "")
         }
     }
 
@@ -288,7 +320,13 @@ struct ReviewView: View {
                         }
                     }.buttonStyle(.hover)
                     Spacer()
-                    Button("Edit") { notesOpen = false; review.composer = note }
+                    Button("Edit") {
+                        notesOpen = false
+                        if let file = review.files.first(where: { $0.path == note.anchor.path }) {
+                            review.jump(file.id, note.anchor.lineId)
+                        }
+                        review.composer = note
+                    }
                 }
         }
     }
@@ -330,7 +368,9 @@ struct ReviewView: View {
                                 }), reviewed: Binding(get: { review.viewed.contains(file.id) }, set: { _ in review.mark(file) }))
                                     .id(file.id)
                                     .onGeometryChange(for: Bool.self) { abs($0.frame(in: .scrollView).minY) < 1 } action: { pinned in
-                                        if pinned { review.activeFile = file.id }
+                                        // Guarded: observable writes invalidate even when the value is unchanged,
+                                        // and a write inside layout can feed the next layout pass.
+                                        if pinned, review.activeFile != file.id { review.activeFile = file.id }
                                     }
                             }
                             if !review.folded.contains(file.id) {
@@ -398,44 +438,93 @@ struct VimScroll: NSViewRepresentable {
     }
 }
 
-struct Composer: View {
+/// Composes a comment inline at its anchor row, dressed as the card it will post as.
+struct ComposerCard: View {
     let review: Review
     @State var note: Note
     @State private var failure: String?
+    @State private var login: String?
+    @FocusState private var focused: Bool
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.interfaceSize) private var interfaceSize
+
     var body: some View {
         let blank = note.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        VStack(alignment: .leading, spacing: 14) {
-            Text("\(note.anchor.path):\(note.anchor.label)").uiFont(size: 13, weight: .semibold).lineLimit(1).truncationMode(.head)
-            ScrollView {
-                Text(note.context.line).codeFont(12).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
-            }.frame(maxHeight: 150).fixedSize(horizontal: false, vertical: true)
-            TextEditor(text: $note.body).uiFont(size: 13).frame(height: 100)
-            if let failure { Text(failure).foregroundStyle(.red).textSelection(.enabled) }
-            HStack {
-                Picker("Severity", selection: $note.severity) {
-                    ForEach(["note","question","suggestion","issue","blocking"], id: \.self) { Text($0.capitalized).tag($0) }
-                }.labelsHidden().fixedSize()
+        let busy = review.posting
+        let dark = scheme == .dark
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 7) {
+                Avatar(url: login.flatMap { URL(string: "https://github.com/\($0).png?size=48") },
+                       initials: login.map { String($0.prefix(2).uppercased()) } ?? "··")
+                Text(login ?? "You").fontWeight(.medium).lineLimit(1)
+                Menu {
+                    ForEach(["note","question","suggestion","issue","blocking"], id: \.self) { severity in
+                        Button(severity.capitalized) { note.severity = severity }
+                    }
+                } label: { Text(note.severity.capitalized).foregroundStyle(.secondary) }
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().hoverHighlight()
+                    .help("Severity, for local draft exports")
+                Spacer(minLength: 0)
                 if review.draft.comments.contains(where: { $0.id == note.id }) {
-                    Button("Delete", role: .destructive) {
+                    Button {
                         review.draft.comments.removeAll { $0.id == note.id }
                         review.save()
                         review.composer = nil
-                    }
+                    } label: { Icon("trash") }
+                        .buttonStyle(.hover).foregroundStyle(.secondary).help("Delete draft")
                 }
-                Spacer()
-                Button("Cancel") { review.composer = nil }.keyboardShortcut(.cancelAction)
-                if review.posting { ProgressView().controlSize(.small) }
+                Button { review.composer = nil } label: { Icon("xmark") }
+                    .buttonStyle(.hover).foregroundStyle(.secondary).keyboardShortcut(.cancelAction).help("Cancel (Esc)")
+            }.padding(.horizontal, 12).padding(.vertical, 10)
+            TextField("Leave a comment…", text: $note.body, axis: .vertical).lineLimit(2...12)
+                .textFieldStyle(.plain).focused($focused)
+                .padding(.leading, 25).padding(.horizontal, 12).padding(.bottom, 10)
+            if let failure {
+                Text(failure).foregroundStyle(.red).textSelection(.enabled)
+                    .padding(.leading, 25).padding(.horizontal, 12).padding(.bottom, 8).fixedSize(horizontal: false, vertical: true)
+            }
+            Divider()
+            HStack(spacing: 10) {
+                if busy { ProgressView().controlSize(.small) }
+                Spacer(minLength: 0)
                 if review.source.pull != nil {
-                    Button("Add to review") { review.add(note) }.disabled(blank)
+                    Button("Add to review") { review.add(note) }
+                        .buttonStyle(.hover).disabled(blank)
                         .help("Keep as a draft and publish it with your review")
-                    Button("Comment") { Task { failure = await review.post(note) } }
-                        .keyboardShortcut(.return, modifiers: .command)
-                        .disabled(blank || review.posting).help("Post this comment on the pull request now (⌘↩)")
+                    primary("Comment", disabled: blank || busy, dark: dark) {
+                        Task { failure = await review.post(note) }
+                    }.help("Post this comment on the pull request now (⌘↩)")
                 } else {
-                    Button("Save comment") { review.add(note) }.keyboardShortcut(.return, modifiers: .command)
-                        .disabled(blank)
+                    primary("Save comment", disabled: blank, dark: dark) { review.add(note) }
+                }
+            }.padding(.horizontal, 12).padding(.vertical, 8)
+        }.uiFont(size: 11)
+            .frame(maxWidth: (interfaceSize ?? 11) * 45, alignment: .leading)
+            .background {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(scheme == .light ? Color.white : Color(white: 0.19))
+                    .shadow(color: .black.opacity(0.07), radius: 5, y: 2)
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(.primary.opacity(0.12), lineWidth: 0.6)
+            }
+            .onAppear { focused = true }
+            .task {
+                if login == nil, let root = review.source.repoRoot {
+                    login = try? await Task.detached {
+                        try command("gh", ["config", "get", "user", "--host", "github.com"], root: root)
+                            .trimmingCharacters(in: .whitespacesAndNewlines)
+                    }.value
                 }
             }
-        }.padding(20).frame(width: 560)
+    }
+
+    private func primary(_ title: String, disabled: Bool, dark: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title).uiFont(size: 11, weight: .medium)
+                .padding(.horizontal, 10).padding(.vertical, 4)
+                .foregroundStyle(disabled ? Color.secondary : dark ? Color.black : Color.white)
+                .background(disabled ? Color.primary.opacity(0.08) : dark ? Color.white : Color(white: 0.13),
+                            in: RoundedRectangle(cornerRadius: 6))
+        }.buttonStyle(.hover(radius: 6)).keyboardShortcut(.return, modifiers: .command).disabled(disabled)
     }
 }

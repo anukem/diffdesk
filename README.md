@@ -59,6 +59,9 @@ reviewed commit), not an LSP. Results can include unrelated names or miss
 overloads. Word highlights compare adjacent edits; move links match unique
 unchanged lines within a file.
 
+Between changes, the bar of unchanged lines shows 5, 10 or 20 more lines at a time, above or
+below the neighboring change. Click the line count to show them all.
+
 Hover a line number to show its + handle. Click it to comment on that line,
 or drag across line numbers within a hunk to comment on a range. You can also
 Shift-click the first line and click the last. In a PR, Comment posts the
@@ -74,7 +77,8 @@ export. Drafts and receipts use `~/.diffdesk/sessions`; reviewed files share
 Run `pr <number|url>` in the corresponding checkout with `gh` authenticated.
 Missing commits are fetched without checking out the branch. Cmd-\\ toggles
 the inbox. Pick a review to open another tab. Open PR tabs are
-remembered per checkout and reopen on the next launch. To review lists personal
+remembered per checkout and reopen on the next launch. The lists reload every
+minute while the sidebar is open. Reviewed by you holds open PRs you have already reviewed. To review lists personal
 requests first, then team requests, with no duplicates. GitHub returns up
 to 100 results per search (direct and combined). PR stack follows base/head
 branch names among up to 500 open PRs.

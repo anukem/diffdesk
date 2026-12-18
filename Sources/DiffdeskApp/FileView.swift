@@ -51,7 +51,13 @@ struct FileBody: View {
                 if from < hunk.start {
                     gap(hunk.id, from, hunk.start)
                 }
-                if !hunk.scope.isEmpty {
+                // The label repeats the function definition, so expansion can make it redundant.
+                let shown = review.expanded[hunk.id].map { context in
+                    (context.top + context.bottom).contains {
+                        $0.text.trimmingCharacters(in: .whitespaces).hasPrefix(hunk.scope.trimmingCharacters(in: .whitespaces))
+                    }
+                } ?? false
+                if !hunk.scope.isEmpty && !shown {
                     Text(hunk.scope).codeFont(10).foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 54).padding(.vertical, 2).background(.background)
                 }
@@ -70,7 +76,13 @@ struct FileBody: View {
                                     .padding(.leading, 55).padding(.trailing, 12).padding(.vertical, 7)
                                     .background(.background)
                             }
-                            ForEach(review.draft.comments.filter { $0.anchor.path == file.path && $0.anchor.lineId == row.id }) { note in
+                            if let note = review.composer, note.anchor.fileId == file.id, note.anchor.lineId == row.id {
+                                ComposerCard(review: review, note: note)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.leading, 55).padding(.trailing, 12).padding(.vertical, 7)
+                                    .background(.background)
+                            }
+                            ForEach(review.draft.comments.filter { $0.anchor.path == file.path && $0.anchor.lineId == row.id && $0.id != review.composer?.id }) { note in
                                 Button { review.composer = note } label: {
                                     HStack {
                                         Icon("bubble.left")
@@ -91,18 +103,50 @@ struct FileBody: View {
         }
     }
     @ViewBuilder func gap(_ key: String, _ from: Int, _ until: Int?) -> some View {
-        let open = review.expanded[key] != nil
-        Button {
-            review.toggleContext(file, key: key, from: max(1,from), until: until)
-        } label: {
-            HStack {
-                Icon(open ? "arrow.down.and.line.horizontal.and.arrow.up" : "arrow.up.and.down")
-                Text(open ? "Hide context" : until.map { "\($0 - from) unchanged lines" } ?? "Show remaining context")
-            }.uiFont(size: 10).frame(maxWidth: .infinity).padding(.vertical, 2).contentShape(Rectangle())
-        }.buttonStyle(.hover).disabled(review.source.repoRoot == nil || file.after == nil)
+        let context = review.expanded[key]
+        // Unknown until the file is read, when the gap runs to the end of the file.
+        let hidden = context?.hidden ?? until.map { $0 - from }
+        let first = max(1, from)
+        if let rows = context?.top { ForEach(rows) { row in line(row, nil) } }
+        HStack(spacing: 14) {
+            // Nothing sits above the first gap or below the last one to continue from.
+            if hidden != 0, from > 1 { steps(key, first, until, hidden, above: false) }
+            if hidden != 0 {
+                Button { review.showContext(file, key: key, from: first, until: until) } label: {
+                    HStack {
+                        Icon("arrow.up.and.down")
+                        Text(hidden.map { "\($0) unchanged lines" } ?? "Show remaining context")
+                    }.contentShape(Rectangle())
+                }.help("Show all unchanged lines")
+            }
+            if hidden != 0, until != nil { steps(key, first, until, hidden, above: true) }
+            if context != nil {
+                Button { review.expanded[key] = nil } label: {
+                    HStack {
+                        Icon("arrow.down.and.line.horizontal.and.arrow.up")
+                        Text("Hide context")
+                    }.contentShape(Rectangle())
+                }
+            }
+        }.uiFont(size: 10).frame(maxWidth: .infinity).padding(.vertical, 2)
+            .buttonStyle(.hover(radius: 4)).disabled(review.source.repoRoot == nil || file.after == nil)
             .foregroundStyle(.secondary).background(.background)
-        if let rows = review.expanded[key] {
-            ForEach(rows) { row in line(row, nil) }
+        if let rows = context?.bottom { ForEach(rows) { row in line(row, nil) } }
+    }
+    /// Buttons that show 5, 10 or 20 more lines: below the hunk above, or above the hunk below.
+    @ViewBuilder private func steps(_ key: String, _ from: Int, _ until: Int?, _ hidden: Int?, above: Bool) -> some View {
+        let sizes = [5, 10, 20].filter { size in hidden.map { size < $0 } ?? true }
+        if !sizes.isEmpty {
+            HStack(spacing: 2) {
+                ForEach(sizes, id: \.self) { size in
+                    Button { review.showContext(file, key: key, from: from, until: until, count: size, above: above) } label: {
+                        HStack(spacing: 1) {
+                            Icon(above ? "arrow.up" : "arrow.down")
+                            Text(String(size))
+                        }.padding(.horizontal, 3).padding(.vertical, 1).contentShape(Rectangle())
+                    }.help(above ? "Show \(size) lines above the change below" : "Show \(size) more lines below the change above")
+                }
+            }
         }
     }
     private func comment(_ row: Row, in hunk: Hunk, end: Row) {

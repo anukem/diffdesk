@@ -93,6 +93,14 @@ enum DiffTests {
         }
         let cyclic = try [pull(1,"a","b"), pull(2,"b","a")]
         precondition(Remote.stack(cyclic[0], among: cyclic).count == 1)
+        let queue = try ReviewQueue(direct: [pull(1,"main","a"), pull(2,"main","b")],
+                                    combined: [pull(1,"main","a"), pull(3,"main","c"), pull(4,"main","d")],
+                                    reviewed: [pull(2,"main","b"), pull(4,"main","d"), pull(5,"main","e")])
+        // A direct request outranks an earlier review; a reviewed team request leaves the team list.
+        precondition(queue.direct.map(\.number) == [1,2] && queue.teams.map(\.number) == [3] && queue.reviewed.map(\.number) == [4,5])
+        let after = queue.reviewing("https://github.com/org/project/pull/1").reviewing("https://github.com/org/project/pull/3")
+        precondition(after.direct.map(\.number) == [2] && after.teams.isEmpty && after.reviewed.map(\.number) == [3,1,4,5])
+        precondition(after.reviewing("https://github.com/org/project/pull/9").reviewed.count == 4)
         print("Passed stack ordering, sibling, fork and cycle checks")
     }
 

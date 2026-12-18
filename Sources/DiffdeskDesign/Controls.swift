@@ -70,8 +70,7 @@ package struct FileHeader: View {
                 }.contentShape(Rectangle())
             }.buttonStyle(.hover).lineLimit(1).help(file.path)
             Delta(added: file.added, removed: file.removed)
-            Toggle("Reviewed", isOn: $reviewed)
-                .toggleStyle(.checkbox).controlSize(.small)
+            CompactToggle("Reviewed", isOn: $reviewed)
         }.uiFont(size: 11).padding(.horizontal, 12).frame(minHeight: 26)
             .background(.primary.opacity(0.018)).background(.background)
             .overlay(alignment: .bottom) { Divider().opacity(0.55) }
@@ -157,6 +156,38 @@ package struct Icon: View {
         // Plain strokes fill their whole box and read larger than outlined symbols, so they are drawn smaller.
         let strokes = ["xmark", "plus", "checkmark"].contains(name) || name.hasPrefix("chevron")
         Image(systemName: name).resizable().scaledToFit().scaleEffect(strokes ? 0.75 : 1).iconSized(text: text)
+    }
+}
+
+/// A checkbox sized to the text beside it. The system checkbox only comes in fixed sizes,
+/// which dwarf the app's small text.
+package struct CompactToggle: View {
+    let title: String
+    @Binding var isOn: Bool
+    @Environment(\.interfaceSize) private var interfaceSize
+
+    package init(_ title: String, isOn: Binding<Bool>) {
+        self.title = title
+        _isOn = isOn
+    }
+
+    package var body: some View {
+        let side = (interfaceSize ?? 11) * 0.95
+        Button { isOn.toggle() } label: {
+            HStack(spacing: 5) {
+                ZStack {
+                    if isOn {
+                        RoundedRectangle(cornerRadius: side * 0.28, style: .continuous).fill(Color.accentColor)
+                        Image(systemName: "checkmark").resizable().scaledToFit()
+                            .foregroundStyle(.white).frame(width: side * 0.55, height: side * 0.55)
+                    } else {
+                        RoundedRectangle(cornerRadius: side * 0.28, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(0.35), lineWidth: 1)
+                    }
+                }.frame(width: side, height: side)
+                Text(title)
+            }.contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityAddTraits(isOn ? [.isSelected] : [])
     }
 }
 

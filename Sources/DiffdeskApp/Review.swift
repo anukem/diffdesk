@@ -27,14 +27,28 @@ final class Review {
     var refreshAfterFetch = false
     var expandedThreads: Set<String> = []
     var pending: GitHubAction?
+    /// Your GitHub login, once read from `gh config`. Drives own-PR restrictions.
+    var viewer: String?
+    /// Latest reviewer states, loaded on appear, after actions, and by the refresh loop.
+    var reviewerEntries: [Reviewers.Entry]?
+    var reviewersFailed = false
     var posting = false
     var published = false
+    /// Called with the pull request's URL after you review, comment or reply.
+    var reviewed: ((String) -> Void)?
+    /// Called after any successful GitHub action, so dependent views (stack, queue) can reload.
+    var acted: (() -> Void)?
     var receipt = "" { didSet { receipts += 1 } }
     /// Counts receipts, so the same message twice in a row still shows.
     var receipts = 0
     var viewed: Set<String> = []
     var folded: Set<String> = []
-    var expanded: [String: [Row]] = [:]
+    /// Unchanged lines shown in a gap: `top` continues the hunk above, `bottom` leads into the hunk below.
+    struct Context {
+        var top: [Row] = [], bottom: [Row] = []
+        var hidden = 0
+    }
+    var expanded: [String: Context] = [:]
     var draft: Draft
     var composer: Note?
     var rangeStart: Row?
@@ -164,15 +178,24 @@ final class Review {
         index = (index + direction + hits.count) % hits.count
         jump(hits[index].file, hits[index].row)
     }
-    func toggleContext(_ file: Change, key: String, from: Int, until: Int?) {
-        if expanded.removeValue(forKey: key) != nil { return }
+    /// Shows `count` more unchanged lines at one end of a gap, or every hidden line when `count` is nil.
+    func showContext(_ file: Change, key: String, from: Int, until: Int?, count: Int? = nil, above: Bool = false) {
         attempt {
             let lines = try source.content(file.path).split(separator: "\n", omittingEmptySubsequences: false)
             let end = until ?? (lines.count + (lines.last == "" ? 0 : 1))
             guard from < end, end <= lines.count + 1 else { throw Failure("No more context available") }
-            expanded[key] = (from..<end).map { n in
-                Row(id: "\(key)-context-\(n)", raw: " " + lines[n-1], old: nil, new: n)
+            var context = expanded[key] ?? Context()
+            let start = from + context.top.count, stop = end - context.bottom.count
+            func rows(_ range: Range<Int>) -> [Row] {
+                range.map { Row(id: "\(key)-context-\($0)", raw: " " + lines[$0-1], old: nil, new: $0) }
             }
+            if let count, count < stop - start {
+                if above { context.bottom = rows(stop - count..<stop) + context.bottom } else { context.top += rows(start..<start + count) }
+            } else if start < stop {
+                context.top += rows(start..<stop)
+            }
+            context.hidden = end - from - context.top.count - context.bottom.count
+            expanded[key] = context
         }
     }
     func saveEdit(_ file: Change, _ row: Row) {

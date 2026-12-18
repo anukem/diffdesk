@@ -12,9 +12,21 @@ struct ReviewInfo: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
-                if let pull = review.source.pull, let root = review.source.repoRoot {
-                    ReviewerList(remote: Remote(root), url: pull.url, receipt: review.receipt)
-                        .id(pull.url)
+                if let pull = review.source.pull, let author = pull.author {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text("Author").font(family.font(size: space.scaled(12), weight: .semibold))
+                            .frame(minHeight: 22).padding(.bottom, 4)
+                        HStack(spacing: 8) {
+                            Avatar(url: URL(string: "https://github.com/\(author.login).png?size=48"),
+                                   initials: String(author.login.prefix(2).uppercased()), text: space.scaled(11),
+                                   tint: author.login.utf8.count.isMultiple(of: 2) ? .indigo : .teal)
+                            Text(author.login).fontWeight(.medium).lineLimit(1).help(author.login)
+                            Spacer(minLength: 2)
+                        }.frame(minHeight: 28)
+                    }
+                }
+                if review.source.pull != nil {
+                    ReviewerList(review: review)
                 }
                 if let pull = review.source.pull {
                     let active = review.threads.filter { !$0.isResolved }
@@ -110,22 +122,19 @@ struct ReviewInfo: View {
 private struct ReviewerList: View {
     @Environment(Workspace.self) private var space
     @Environment(\.interfaceFont) private var family
-    let remote: Remote
-    let url, receipt: String
-    @State private var entries: [Reviewers.Entry]?
-    @State private var failed = false
-    @State private var refresh = 0
+    let review: Review
 
     var body: some View {
+        let entries = review.reviewerEntries
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
                 Text("Reviewers").font(family.font(size: space.scaled(12), weight: .semibold))
                 if let entries { Text("\(entries.count)").uiFont(size: 10).foregroundStyle(.secondary) }
                 Spacer()
-                Button { refresh += 1 } label: { Icon("arrow.clockwise", text: space.scaled(12)) }
+                Button { Task { await review.reloadReviewers() } } label: { Icon("arrow.clockwise", text: space.scaled(12)) }
                     .buttonStyle(.hover).help("Refresh reviewers")
             }.frame(minHeight: 22).padding(.bottom, 4)
-            if failed {
+            if review.reviewersFailed {
                 Text("Couldn’t refresh reviewers.").foregroundStyle(.secondary)
             } else if entries == nil {
                 ProgressView().controlSize(.small)
@@ -151,14 +160,8 @@ private struct ReviewerList: View {
                     }.frame(minHeight: 28).accessibilityElement(children: .combine)
                 }
             }
-        }.task(id: "\(receipt)-\(refresh)") {
-            failed = false
-            do {
-                let result = try await Task.detached { try remote.reviewers(url).entries }.value
-                if !Task.isCancelled { entries = result }
-            } catch {
-                if !Task.isCancelled { failed = true }
-            }
+        }.task(id: review.receipts) {
+            await review.reloadReviewers()
         }
     }
 

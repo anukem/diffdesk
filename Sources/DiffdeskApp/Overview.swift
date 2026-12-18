@@ -14,7 +14,7 @@ struct Overview<DiscussionContent: View>: View {
     private var pull: Pull? { review.source.pull }
 
     var body: some View {
-        let feed = DiscussionFeed(pull?.comments ?? [])
+        let feed = DiscussionFeed(pull?.comments ?? [], reviews: pull?.reviews)
         VStack(alignment: .leading, spacing: 20) {
             VStack(alignment: .leading, spacing: 11) {
                 HStack(spacing: 9) {
@@ -125,7 +125,13 @@ struct Overview<DiscussionContent: View>: View {
 
     private func post(_ comment: ThreadInfo.Comment) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            CommentHeader(comment)
+            HStack(spacing: 6) {
+                CommentHeader(comment)
+                if let state = comment.reviewState, state != "COMMENTED" {
+                    Text(state == "APPROVED" ? "approved" : state == "CHANGES_REQUESTED" ? "requested changes" : state.lowercased())
+                        .foregroundStyle(state == "APPROVED" ? Color.green : state == "CHANGES_REQUESTED" ? Color.orange : .secondary)
+                }
+            }
             DiscussionBody(comment.displayBody)
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -176,7 +182,7 @@ struct Overview<DiscussionContent: View>: View {
                 .frame(minHeight: 36)
                 .overlay(alignment: .bottom) { if selected { Rectangle().frame(height: 1.5) } }
                 .contentShape(Rectangle())
-        }.buttonStyle(.hover).accessibilityAddTraits(selected ? .isSelected : [])
+        }.buttonStyle(.hover(radius: 6)).accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private var commits: some View {

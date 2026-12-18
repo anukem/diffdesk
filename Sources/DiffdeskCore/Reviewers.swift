@@ -9,7 +9,7 @@ package struct Reviewers: Decodable {
     let reviewRequests: [Request]
     let reviews: [Response]
 
-    package struct Entry: Identifiable {
+    package struct Entry: Identifiable, Equatable {
         package let id, name: String
         package let team: Bool
         package let status: Status
