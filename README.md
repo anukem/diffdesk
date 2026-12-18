@@ -51,6 +51,9 @@ range, a patch path, or `-` for stdin. `--no-wait` detaches the launcher.
 
 Click an identifier in the diff or file viewer to open References. Matches
 show two lines of surrounding code, grouped by file, with tests collapsed.
+When the name is an import alias or type alias, such as
+`import a.Order.State as OrderState`, the list also includes the declaration
+it renames.
 Use Cmd-G and Shift-Cmd-G to step through matches, click a line number to
 open the file, or press Escape to dismiss the panel. Follow other
 identifiers in the preview recursively and use Cmd-[ and Cmd-] to retrace

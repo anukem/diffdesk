@@ -13,6 +13,7 @@ enum DiffTests {
         try testPatch()
         try testSession()
         try testGit()
+        try testAliases()
         try testDependencies()
         testHighlights()
         testThreadPreviewExtraction()
@@ -261,6 +262,63 @@ enum DiffTests {
         precondition(found[2].references == ["changed"] && found[2].reason == "uses changed" && found[2].line == 2)
         precondition(found[3].references == ["changed"])
         print("Passed direct and indirect dependency, ambiguity, local and test-ordering checks")
+    }
+
+    static func testAliases() throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        func write(_ path: String, _ text: String) throws {
+            let url = dir.appending(path: path)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try text.write(to: url, atomically: true, encoding: .utf8)
+        }
+        try write("proto/trading/model.proto", """
+            package com.example.trading;
+
+            message Fill {
+              enum State {
+                STATE_UNSPECIFIED = 0;
+              }
+            }
+
+            message Order {
+              string id = 1;
+              enum State {
+                STATE_UNSPECIFIED = 0;
+              }
+            }
+            """)
+        try write("proto/billing/model.proto", "package com.example.billing;\n\nmessage Order {\n  enum State {\n    OPEN = 0;\n  }\n}\n")
+        try write("src/Use.kt", "import com.example.trading.Order.State as OrderState\n\nfun open(state: OrderState) = state\n")
+        try write("src/Other.kt", "import com.example.trading.Order.State as OrderState\n\nval other: OrderState? = null\n")
+        try write("web/money.ts", "export type Cents = number;\n")
+        try write("web/other.ts", "export type Cents = string;\n")
+        try write("web/use.ts", "import { Cents as Amount } from \"./money\";\nconst total: Amount = 1;\n")
+        _ = try git(["init", "-q"], in: dir.path)
+        _ = try git(["add", "-A"], in: dir.path)
+        var source = Source()
+        source.repoRoot = dir.path
+
+        let files = try source.references("OrderState")
+        precondition(files.map(\.id) == ["proto/trading/model.proto", "src/Other.kt", "src/Use.kt"])
+        let definition = files[0].lines.filter(\.definition)
+        precondition(definition.map(\.line) == [11] && files[0].count == 1)
+        precondition(files[0].lines.map(\.line) == [9, 10, 11, 12, 13])
+        let name = definition[0].matches.map { (definition[0].text as NSString).substring(with: $0) }
+        precondition(name == ["State"])
+        let first = try source.lookup("OrderState").first
+        precondition(first?.path == "proto/trading/model.proto")
+
+        let module = try source.references("Amount")
+        precondition(module.first?.id == "web/money.ts" && module.first?.hasDefinition == true)
+        precondition(!module.contains { $0.id == "web/other.ts" })
+
+        let targets = Source.aliasTargets(of: "S", in: [
+            "from pkg.mod import A, B as S", "use crate::a::B as S;", "typealias S = a.b.C.D", "  B as S,", "let x = y as S",
+        ])
+        precondition(targets.map(\.leaf) == ["B", "B", "D", "B"] && targets[2].parents == ["C"] && targets[2].package == "a.b")
+        precondition(targets.map(\.package) == ["pkg.mod", "crate.a", "a.b", ""])
+        print("Passed import alias and type alias definition checks")
     }
 
     static func testGit() throws {
