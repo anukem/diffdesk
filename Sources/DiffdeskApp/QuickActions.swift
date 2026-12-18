@@ -85,7 +85,7 @@ struct QuickActions: View {
                 copy(pull.headRefName)
             })
             actions.append(Item("Copy Graphite PR link", "link") {
-                copy("https://app.graphite.dev/github/pr/\(pull.repo)/\(pull.number)")
+                copy(pull.graphiteURL)
             })
             actions.append(Item("Copy GitHub PR link", "link") { copy(pull.url) })
             if review.commit != nil {
@@ -102,7 +102,19 @@ struct QuickActions: View {
                 space.open(target)
             })
         }
-        return actions.filter { matches($0.title + " " + $0.detail) }
+        let found = actions.filter { matches($0.title + " " + $0.detail) }
+        guard review.source.pull != nil || review.source.repoRoot != nil else { return found }
+        // "123", "#123" and "open pr 123" all offer that pull request first.
+        let typed = words.map { $0.lowercased() }
+        if let last = typed.last, let number = Int(last.drop { $0 == "#" }), number > 0,
+           typed.dropLast().allSatisfy({ ["open", "pr"].contains($0) }) {
+            return [Item("Open PR #\(number)", "arrow.triangle.pull", "↩") { space.open(number: number) }] + found
+        }
+        let hint = Item("Open PR…", "arrow.triangle.pull", "Type a number") {
+            space.palette = .actions
+            query = "#"
+        }
+        return found + (matches(hint.title + " " + hint.detail) || typed == ["#"] ? [hint] : [])
     }
 
     private func choose(_ item: Item) {
@@ -116,7 +128,7 @@ struct QuickActions: View {
             Color.black.opacity(0.18).onTapGesture { space.palette = nil }
             VStack(spacing: 0) {
                 HStack {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    Icon("magnifyingglass").foregroundStyle(.secondary)
                     TextField(mode == .repository ? "Search repository files…" : mode == .files ? "Go to a changed file or dependency…" : "Search actions…", text: $query)
                         .textFieldStyle(.plain).uiFont(size: 14).focused($focused)
                         .onChange(of: query) { index = 0 }
@@ -128,7 +140,7 @@ struct QuickActions: View {
                             index = (index + results.count + delta) % results.count
                             return .handled
                         }
-                    Button("esc") { space.palette = nil }.buttonStyle(.plain).foregroundStyle(.secondary)
+                    Button("esc") { space.palette = nil }.buttonStyle(.hover).foregroundStyle(.secondary)
                 }.padding(14)
                 Divider()
                 if results.isEmpty {
@@ -144,14 +156,14 @@ struct QuickActions: View {
                                 ForEach(Array(results.enumerated()), id: \.element.id) { offset, item in
                                     Button { choose(item) } label: {
                                         HStack(spacing: 10) {
-                                            Image(systemName: item.icon).frame(width: 18)
+                                            Icon(item.icon).frame(width: 18)
                                             Text(item.title).lineLimit(1).layoutPriority(1)
                                             Spacer(minLength: 4)
                                             Text(item.detail).lineLimit(1).truncationMode(["square.stack", "link", "arrow.turn.down.right"].contains(item.icon) ? .tail : .head).foregroundStyle(.secondary)
                                         }.padding(.horizontal, 9).frame(height: 34)
                                             .background(Color.blue.opacity(offset == index ? 0.13 : 0), in: RoundedRectangle(cornerRadius: 6))
                                             .contentShape(Rectangle())
-                                    }.buttonStyle(.plain)
+                                    }.buttonStyle(.hover(radius: 6))
                                 }
                             }
                         }.frame(height: CGFloat(min(8, results.count)) * 34)

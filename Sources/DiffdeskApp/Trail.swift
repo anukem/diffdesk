@@ -78,11 +78,11 @@ struct ReferenceControls: View {
     var body: some View {
         HStack(spacing: 14) {
             Button { trail.fullWidth.toggle() } label: {
-                Image(systemName: trail.fullWidth ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                Icon(trail.fullWidth ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
             }.help(trail.fullWidth ? "Restore split view" : "Expand references")
-            Button(action: close) { Image(systemName: "xmark") }
+            Button(action: close) { Icon("xmark") }
                 .keyboardShortcut(.cancelAction).help("Close references (Esc)")
-        }.buttonStyle(.plain).foregroundStyle(.secondary)
+        }.buttonStyle(.hover).foregroundStyle(.secondary)
     }
 }
 
@@ -97,9 +97,9 @@ struct TrailView: View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
                 if trail.history.count > 1 {
-                    Button { trail.show(trail.index - 1, source: review.source) } label: { Image(systemName: "chevron.left") }
+                    Button { trail.show(trail.index - 1, source: review.source) } label: { Icon("chevron.left") }
                         .disabled(trail.index == 0).keyboardShortcut("[")
-                    Button { trail.show(trail.index + 1, source: review.source) } label: { Image(systemName: "chevron.right") }
+                    Button { trail.show(trail.index + 1, source: review.source) } label: { Icon("chevron.right") }
                         .disabled(trail.index + 1 == trail.history.count).keyboardShortcut("]")
                 }
                 Text(trail.title).font(.code(space.scaled(13), bold: true)).lineLimit(1)
@@ -109,12 +109,12 @@ struct TrailView: View {
                 if !trail.occurrences.isEmpty {
                     Text("\(trail.position + 1) / \(trail.occurrences.count)").monospacedDigit()
                         .foregroundStyle(.secondary).fixedSize().help("\(trail.files.count + trail.tests.count) files")
-                    Button { trail.move(-1) } label: { Image(systemName: "chevron.up") }
+                    Button { trail.move(-1) } label: { Icon("chevron.up") }
                         .keyboardShortcut("g", modifiers: [.command, .shift]).help("Previous match")
-                    Button { trail.move(1) } label: { Image(systemName: "chevron.down") }
+                    Button { trail.move(1) } label: { Icon("chevron.down") }
                         .keyboardShortcut("g").help("Next match")
                 }
-            }.buttonStyle(.plain).padding(.horizontal, 14).padding(.bottom, 12)
+            }.buttonStyle(.hover).padding(.horizontal, 14).padding(.bottom, 12)
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
@@ -147,13 +147,13 @@ struct TrailView: View {
     private func header(_ title: String, detail: String, count: Int, expanded: Bool, toggle: @escaping () -> Void) -> some View {
         Button(action: toggle) {
             HStack(spacing: 8) {
-                Image(systemName: expanded ? "chevron.down" : "chevron.right").frame(width: 10)
+                Icon(expanded ? "chevron.down" : "chevron.right")
                 Text(title).fontWeight(.semibold).truncationMode(.middle).layoutPriority(1)
                 Text(detail).foregroundStyle(.secondary).truncationMode(.middle)
                 Spacer(minLength: 0)
                 Text(count == 1 ? "1 match" : "\(count) matches").foregroundStyle(.secondary).fixedSize()
             }.lineLimit(1).padding(.horizontal, 12).frame(minHeight: 29).contentShape(Rectangle())
-        }.buttonStyle(.plain).background(.primary.opacity(0.045)).background(.background)
+        }.buttonStyle(.hover(radius: 0)).background(.primary.opacity(0.045)).background(.background)
     }
 
     private func section(_ file: ReferenceFile) -> some View {
@@ -186,7 +186,7 @@ struct TrailView: View {
         if indent > 0 { code.removeSubrange(code.startIndex..<code.characters.dropFirst(indent).startIndex) }
         return HStack(alignment: .firstTextBaseline, spacing: 8) {
             Button(String(line.line)) { review.reader.open(line.path, line: line.line) }
-                .buttonStyle(.plain).foregroundStyle(current ? Color.primary : .secondary)
+                .buttonStyle(.hover).foregroundStyle(current ? Color.primary : .secondary)
                 .frame(minWidth: 35, alignment: .trailing).fixedSize()
             Text(code).fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)

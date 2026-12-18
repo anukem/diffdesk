@@ -15,8 +15,42 @@ final class Workspace {
         textSize = min(22, max(6, textSize + delta))
     }
 
-    var tabs: [Review]
-    var current: Review { didSet { updateStack() } }
+    var tabs: [Review] { didSet { persist() } }
+    var current: Review { didSet { updateStack(); persist() } }
+
+    /// Open pull request tabs, remembered per repository so a launch restores them.
+    private struct Memory: Codable {
+        var tabs: [Item]
+        struct Item: Codable { var number: Int, url: String }
+    }
+    /// Remembered tabs that are still loading. They stay in the saved list, so quitting early keeps them.
+    private var restoring: [Memory.Item] = []
+    private func persist() {
+        guard let cache else { return }
+        let pulls = tabs.compactMap { tab -> Memory.Item? in
+            guard let pull = tab.session.source.pull else { return nil }
+            return Memory.Item(number: pull.number, url: pull.url)
+        }
+        cache.save(Memory(tabs: pulls + restoring), as: "workspace")
+    }
+    /// Reopens remembered tabs behind the current one. Failures are skipped: the pull request
+    /// may be merged or deleted, and a dropped tab is easier to reopen than a broken one.
+    private func restore(_ items: [Memory.Item]) {
+        let remote = remote, cache = cache
+        restoring = items
+        Task {
+            for item in items {
+                let session = try? await Task.detached(operation: { try remote.prepare(item.number, cache: cache).session() }).value
+                restoring.removeAll { $0.url == item.url }
+                if let session, !tabs.contains(where: { $0.session.source.pull?.url == item.url }),
+                   let tab = try? Review(session, cache: cache) {
+                    tabs.append(tab)
+                } else {
+                    persist()
+                }
+            }
+        }
+    }
     var sidebar = false
     var back: [Review] = []
     var forward: [Review] = []
@@ -144,7 +178,24 @@ final class Workspace {
             requests = saved
             queueDate = cache?.timestamp(filter)
         }
+        if cache != nil {
+            restoreMemory(launch: review)
+        } else {
+            let root = remote.root
+            Task {
+                if cache == nil { cache = await Task.detached { ReviewCache(root: root) }.value }
+                restoreMemory(launch: review)
+            }
+        }
         prefetch()
+    }
+    private func restoreMemory(launch: Review) {
+        guard let memory: Memory = cache?.read("workspace", maxAge: 30 * 86400) else { return persist() }
+        let missing = memory.tabs.filter { item in
+            item.url != launch.session.source.pull?.url && !item.url.isEmpty
+        }
+        if !missing.isEmpty { restore(missing) }
+        persist()
     }
     func visit(_ tab: Review) {
         guard tab !== current else { return }
@@ -220,7 +271,13 @@ final class Workspace {
             }
         }
     }
-    func load(_ session: @escaping @Sendable () throws -> Session) {
+    /// Opens a pull request by number. Failures show as an alert, since the sidebar may be hidden.
+    func open(number: Int) {
+        if let existing = tabs.first(where: { $0.session.source.pull?.number == number }) { return visit(existing) }
+        let remote = remote, cache = cache
+        load(alert: true) { try remote.prepare(number, cache: cache).session() }
+    }
+    func load(alert: Bool = false, _ session: @escaping @Sendable () throws -> Session) {
         guard !opening else { return }
         opening = true
         failure = nil
@@ -238,7 +295,9 @@ final class Workspace {
                 let tab = try Review(try await Task.detached(operation: session).value, cache: cache)
                 tabs.append(tab)
                 visit(tab)
-            } catch { failure = error.localizedDescription }
+            } catch {
+                if alert { current.error = error.localizedDescription } else { failure = error.localizedDescription }
+            }
         }
     }
     func close(_ review: Review) {
@@ -275,8 +334,6 @@ struct WorkspaceView: View {
                                 .workspacePanel(dark: night)
                         }
                         ReviewView(review: review, inspector: $space.inspector, showActions: { space.palette = .actions }) { identifier in
-                            showingLinear = true
-                            if !compact { space.sidebar = true }
                             linear.selected = identifier
                         }
                             .id(review.session.sessionId)
@@ -284,12 +341,19 @@ struct WorkspaceView: View {
                             .disabled(linear.selected != nil)
                             .accessibilityHidden(linear.selected != nil)
                             .overlay {
-                                if let identifier = linear.selected {
+                                if !showingLinear, let identifier = linear.selected {
                                     LinearTicketView(identifier: identifier, inbox: linear)
                                         .id(identifier)
                                 }
                             }
                             .clipShape(RoundedRectangle(cornerRadius: 10))
+                    }
+                    // The review stays underneath, so its scroll position and drafts survive a visit to Linear.
+                    .disabled(showingLinear).accessibilityHidden(showingLinear)
+                    .overlay {
+                        if showingLinear {
+                            LinearPage(inbox: linear) { showingLinear = false }.workspacePanel(dark: night)
+                        }
                     }
                 }.padding(.bottom, 5).padding(.trailing, 5)
             }
@@ -304,7 +368,7 @@ struct WorkspaceView: View {
         .onChange(of: linear.selected) { compactSidebar = false }
         .onChange(of: showingLinear) { if !showingLinear { linear.selected = nil } }
         .onChange(of: space.palette) {
-            if space.palette != nil { compactSidebar = false; linear.selected = nil }
+            if space.palette != nil { compactSidebar = false; showingLinear = false; linear.selected = nil }
         }
         .uiFont(size: 11)
         .environment(space)
@@ -321,6 +385,7 @@ struct WorkspaceView: View {
             NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         }
         .onChange(of: review.session.sessionId) {
+            showingLinear = false
             linear.selected = nil
             space.palette = nil
             compactSidebar = false
@@ -331,21 +396,21 @@ struct WorkspaceView: View {
 
     private func windowBar(_ visible: Binding<Bool>) -> some View {
         HStack(spacing: 10) {
-            Button { visible.wrappedValue.toggle() } label: { Image(systemName: "sidebar.left") }
+            Button { visible.wrappedValue.toggle() } label: { Icon("sidebar.left") }
                 .keyboardShortcut("\\").help("Toggle sidebar")
             Button {
                 if linear.selected != nil { linear.selected = nil }
                 else { space.navigate(backwards: true) }
-            } label: { Image(systemName: "arrow.left") }
+            } label: { Icon("arrow.left") }
                 .disabled(space.back.isEmpty && linear.selected == nil).help(linear.selected == nil ? "Previous review" : "Back to review")
-            Button { space.navigate(backwards: false) } label: { Image(systemName: "arrow.right") }
+            Button { space.navigate(backwards: false) } label: { Icon("arrow.right") }
                 .disabled(space.forward.isEmpty).help("Next review")
             Divider().frame(height: 13)
             tabStrip
             Button { showingLinear = false; space.filter = "All"; visible.wrappedValue = true } label: {
-                Image(systemName: "plus").frame(width: 22, height: 22)
+                Icon("plus").frame(width: 22, height: 22)
             }.help("Browse pull requests")
-        }.buttonStyle(.plain).uiFont(size: 10.5)
+        }.buttonStyle(.hover).uiFont(size: 10.5)
             .padding(.leading, 82).padding(.trailing, 9).frame(height: 40)
     }
 
@@ -353,10 +418,12 @@ struct WorkspaceView: View {
         let stack = ["Stack", "Graphite"].contains(space.filter)
         return VStack(spacing: 4) {
             ForEach([false, true], id: \.self) { tickets in
-                let selected = visible.wrappedValue && showingLinear == tickets
+                let selected = tickets ? showingLinear : visible.wrappedValue && !showingLinear
                 let label = tickets ? "Linear · Assigned to me" : "Home"
                 Button {
-                    if selected && (tickets || !stack) {
+                    if tickets {
+                        showingLinear.toggle()
+                    } else if selected && !stack {
                         visible.wrappedValue = false
                     } else {
                         if !tickets && stack { space.filter = "To review" }
@@ -366,22 +433,17 @@ struct WorkspaceView: View {
                 } label: {
                     Group {
                         if tickets {
-                            VStack(spacing: 0.75) {
-                                Rectangle().frame(height: 4.5)
-                                Rectangle()
-                                Rectangle()
-                                Rectangle()
-                            }.clipShape(Circle()).rotationEffect(.degrees(45))
+                            LinearGlyph()
                         } else {
-                            Image(systemName: "house.fill").resizable().scaledToFit()
+                            Icon("house.fill")
                         }
                     }
-                        .frame(width: 9, height: 9)
+                        .iconSized()
                         .foregroundStyle(Color.primary.opacity(selected ? 0.92 : 0.58))
                         .frame(width: 28, height: 27)
                         .background(.primary.opacity(selected ? 0.085 : 0), in: RoundedRectangle(cornerRadius: 6))
                         .contentShape(Rectangle())
-                }.buttonStyle(.plain).help(label).accessibilityLabel(label)
+                }.buttonStyle(.hover(radius: 6)).help(label).accessibilityLabel(label)
             }
             Spacer()
         }.padding(.vertical, 4).frame(width: 39)
@@ -396,14 +458,14 @@ struct WorkspaceView: View {
                     HStack(spacing: 2) {
                         ForEach(space.tabs, id: \.session.sessionId) { tab in
                             HStack(spacing: 5) {
-                                Button { linear.selected = nil; space.visit(tab) } label: {
+                                Button { showingLinear = false; linear.selected = nil; space.visit(tab) } label: {
                                     let pull = tab.session.source.pull
-                                    Label(pull.map { "\($0.repo.split(separator: "/").last ?? "")#\($0.number)" } ?? tab.session.source.title,
-                                          systemImage: "arrow.triangle.branch")
+                                    IconLabel(pull.map { "\($0.repo.split(separator: "/").last ?? "")#\($0.number)" } ?? tab.session.source.title,
+                                              icon: "arrow.triangle.branch")
                                         .lineLimit(1).frame(maxWidth: 150, alignment: .leading).help(tab.session.source.title)
                                 }
                                 if tab !== space.tabs.first {
-                                    Button { space.close(tab) } label: { Image(systemName: "xmark").font(.caption2) }
+                                    Button { space.close(tab) } label: { Icon("xmark") }
                                 }
                             }.padding(.horizontal, 7).frame(minHeight: 22)
                                 .foregroundStyle(Color.primary.opacity(space.current === tab ? 0.92 : 0.63))
@@ -413,10 +475,7 @@ struct WorkspaceView: View {
                 }.onChange(of: review.session.sessionId) { proxy.scrollTo(review.session.sessionId) }
             }
     }
-    @ViewBuilder private var sidebar: some View {
-        if showingLinear { LinearSidebar(inbox: linear) }
-        else { reviews }
-    }
+    private var sidebar: some View { reviews }
 
     private func tab(_ title: String, count: Int?, filter: String) -> some View {
         let selected = space.filter == filter
@@ -428,7 +487,7 @@ struct WorkspaceView: View {
                 .background(.primary.opacity(selected ? 0.075 : 0), in: Capsule())
                 .overlay(Capsule().strokeBorder(.primary.opacity(selected ? 0 : 0.12)))
                 .contentShape(Capsule())
-        }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+        }.buttonStyle(.hover(radius: 12)).accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private var reviews: some View {
@@ -442,14 +501,14 @@ struct WorkspaceView: View {
                 }
                 Spacer(minLength: 0)
                 if space.loading || space.showOpening { ProgressView().controlSize(.small) }
-                Button { Task { await space.refresh(force: true) } } label: { Image(systemName: "arrow.clockwise") }
-                    .buttonStyle(.plain).foregroundStyle(.secondary).disabled(space.loading).help("Refresh reviews")
+                Button { Task { await space.refresh(force: true) } } label: { Icon("arrow.clockwise") }
+                    .buttonStyle(.hover).foregroundStyle(.secondary).disabled(space.loading).help("Refresh reviews")
                 Menu {
                     Button("All pull requests") { space.filter = "All" }
                     Button("Graphite") { space.filter = "Graphite" }
                     if review.session.source.pull != nil { Button("PR stack") { space.filter = "Stack" } }
-                } label: { Image(systemName: "line.3.horizontal.decrease") }
-                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("More lists")
+                } label: { Icon("line.3.horizontal.decrease") }
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().hoverHighlight().help("More lists")
             }.padding(.horizontal, 2).frame(height: 32)
             if let failure = space.failure { Text(failure).foregroundStyle(.red).textSelection(.enabled) }
             ScrollView {
@@ -466,7 +525,7 @@ struct WorkspaceView: View {
                             Button {
                                 let remote = space.remote
                                 space.load { try remote.branch(name) }
-                            } label: { Label(name, systemImage: "arrow.triangle.branch").lineLimit(2) }
+                            } label: { IconLabel(name, icon: "arrow.triangle.branch").lineLimit(2) }
                         }
                     } else if space.filter == "Stack" {
                         if let error = space.stackError { Text(error).foregroundStyle(.secondary) }
@@ -481,7 +540,7 @@ struct WorkspaceView: View {
                             }
                         }
                     }
-                }.buttonStyle(.plain)
+                }.buttonStyle(.hover)
             }
         }.padding(6).uiFont(size: 12)
             .task(id: space.filter + (space.filter == "Stack" ? space.current.session.sessionId : "")) { await space.refresh() }

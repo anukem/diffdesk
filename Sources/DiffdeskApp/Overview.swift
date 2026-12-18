@@ -20,7 +20,7 @@ struct Overview<DiscussionContent: View>: View {
                 HStack(spacing: 9) {
                     if let pull {
                         let tint: Color = pull.state == "OPEN" && !pull.isDraft ? .green : .secondary
-                        Label(pull.isDraft ? "Draft" : pull.state.capitalized, systemImage: "arrow.triangle.branch")
+                        IconLabel(pull.isDraft ? "Draft" : pull.state.capitalized, icon: "arrow.triangle.branch")
                             .foregroundStyle(tint).padding(.horizontal, 7).padding(.vertical, 3)
                             .background(tint.opacity(0.1), in: Capsule())
                         if let author = pull.author { Text(author.login).foregroundStyle(.primary).fontWeight(.medium) }
@@ -30,14 +30,14 @@ struct Overview<DiscussionContent: View>: View {
                     }
                     Button(review.files.count == 1 ? "1 file" : "\(review.files.count) files") { review.overview = false }
                     Delta(added: review.files.reduce(0) { $0 + $1.added }, removed: review.files.reduce(0) { $0 + $1.removed })
-                }.buttonStyle(.plain).foregroundStyle(.secondary).lineLimit(1).font(family.font(size: space.scaled(11)))
+                }.buttonStyle(.hover).foregroundStyle(.secondary).lineLimit(1).font(family.font(size: space.scaled(11)))
                 Text(pull?.displayTitle ?? review.source.title)
                     .font(family.font(size: space.scaled(22), weight: .bold))
                     .tracking(-0.35).textSelection(.enabled).help(pull?.title ?? review.source.title)
                 if let pull {
                     HStack(spacing: 6) {
                         branch(pull.baseRefName)
-                        Image(systemName: "arrow.left").foregroundStyle(.secondary)
+                        Icon("arrow.left").foregroundStyle(.secondary)
                         branch(pull.headRefName, copyIcon: true)
                     }.foregroundStyle(.secondary).environment(\.interfaceSize, space.scaled(11))
                 }
@@ -50,8 +50,8 @@ struct Overview<DiscussionContent: View>: View {
                 if !review.commits.isEmpty { section("Commits", count: review.commits.count) }
                 Spacer(minLength: 0)
                 Button { review.overview = false } label: {
-                    Label("View diff", systemImage: "arrow.right").labelStyle(.titleAndIcon)
-                }.buttonStyle(.plain).fontWeight(.medium)
+                    IconLabel("View diff", icon: "arrow.right", text: space.scaled(12))
+                }.buttonStyle(.hover).fontWeight(.medium)
             }.font(family.font(size: space.scaled(12))).lineLimit(1)
                 .overlay(alignment: .bottom) { Divider() }
             if tab == "Commits" {
@@ -101,13 +101,13 @@ struct Overview<DiscussionContent: View>: View {
                     ForEach(feed.issues) { issue in
                         Button { openTicket(issue.id) } label: {
                             HStack(spacing: 8) {
-                                Image(systemName: "circle.lefthalf.filled").foregroundStyle(.secondary)
+                                Icon("circle.lefthalf.filled").foregroundStyle(.secondary)
                                 Text(issue.id).codeFont(11).fixedSize()
                                 Text(issue.title).lineLimit(1).truncationMode(.tail)
                                 Spacer()
-                                Image(systemName: "arrow.up.right").foregroundStyle(.secondary)
+                                Icon("arrow.up.right").foregroundStyle(.secondary)
                             }.frame(minHeight: 24).contentShape(Rectangle())
-                        }.buttonStyle(.plain).help("Open \(issue.id) in Diffdesk")
+                        }.buttonStyle(.hover).help("Open \(issue.id) in Diffdesk")
                     }
                 }
             }
@@ -137,9 +137,9 @@ struct Overview<DiscussionContent: View>: View {
         } label: {
             HStack(spacing: 6) {
                 Text(name).codeFont(11).lineLimit(1).truncationMode(.middle)
-                if copyIcon { Image(systemName: "doc.on.doc") }
+                if copyIcon { Icon("doc.on.doc") }
             }
-        }.buttonStyle(.plain).help("Copy \(name)")
+        }.buttonStyle(.hover).help("Copy \(name)")
     }
 
     private var editor: some View {
@@ -176,7 +176,7 @@ struct Overview<DiscussionContent: View>: View {
                 .frame(minHeight: 36)
                 .overlay(alignment: .bottom) { if selected { Rectangle().frame(height: 1.5) } }
                 .contentShape(Rectangle())
-        }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+        }.buttonStyle(.hover).accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private var commits: some View {
@@ -189,7 +189,7 @@ struct Overview<DiscussionContent: View>: View {
                         Spacer()
                         Text(String(line.prefix(7))).codeFont(10).foregroundStyle(.secondary)
                     }.contentShape(Rectangle())
-                }.buttonStyle(.plain)
+                }.buttonStyle(.hover)
             }
         }
     }

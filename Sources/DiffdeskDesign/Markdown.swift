@@ -46,8 +46,8 @@ package struct DescriptionText: View {
                         Button {
                             NSPasteboard.general.clearContents()
                             NSPasteboard.general.setString(line, forType: .string)
-                        } label: { Image(systemName: "doc.on.doc") }
-                            .buttonStyle(.plain).foregroundStyle(.secondary).help("Copy code")
+                        } label: { Icon("doc.on.doc") }
+                            .buttonStyle(.hover).foregroundStyle(.secondary).help("Copy code")
                     }.padding(14).background(.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 7))
                         .padding(.vertical, 4)
                 } else if let heading = line.firstMatch(of: #/^#{1,6}\s+(.+)/#) {
@@ -58,7 +58,7 @@ package struct DescriptionText: View {
                 } else if let item = line.firstMatch(of: #/^[-*] (?:\[([xX ])\] )?(.+)/#) {
                     HStack(alignment: .firstTextBaseline, spacing: 7) {
                         if let mark = item.1 {
-                            Image(systemName: mark == " " ? "square" : "checkmark.square.fill").foregroundStyle(.secondary)
+                            Icon(mark == " " ? "square" : "checkmark.square.fill").foregroundStyle(.secondary)
                         } else { Text("•").foregroundStyle(.secondary) }
                         CommentText(bodyText: String(item.2))
                     }

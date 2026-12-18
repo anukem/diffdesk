@@ -73,7 +73,7 @@ struct AssistantView: View {
                 Text("Ask about this diff").uiFont(size: 13, weight: .semibold)
                 Spacer()
                 if assistant.busy { ProgressView().controlSize(.small) }
-                Button { assistant.open = false } label: { Image(systemName: "xmark") }.buttonStyle(.plain)
+                Button { assistant.open = false } label: { Icon("xmark") }.buttonStyle(.hover)
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
@@ -94,8 +94,8 @@ struct AssistantView: View {
                         Button {
                             NSPasteboard.general.clearContents()
                             NSPasteboard.general.setString("claude auth login", forType: .string)
-                        } label: { Image(systemName: "doc.on.doc") }
-                            .buttonStyle(.plain).help("Copy login command")
+                        } label: { Icon("doc.on.doc") }
+                            .buttonStyle(.hover).help("Copy login command")
                     }
                 }
             }
@@ -112,8 +112,8 @@ struct AssistantView: View {
                                         .help(selection.path)
                                 }
                                 Button { assistant.selections.removeAll { $0.id == selection.id } } label: {
-                                    Image(systemName: "xmark")
-                                }.buttonStyle(.plain).help("Remove \(selection.label)")
+                                    Icon("xmark")
+                                }.buttonStyle(.hover).help("Remove \(selection.label)")
                                     .disabled(assistant.busy)
                             }.padding(8).background(.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
                         }

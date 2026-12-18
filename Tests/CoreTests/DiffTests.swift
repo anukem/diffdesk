@@ -15,6 +15,7 @@ enum DiffTests {
         try testGit()
         try testDependencies()
         testHighlights()
+        testThreadPreviewExtraction()
         print("Passed patch, session, Git, symbol and highlight checks")
         if CommandLine.arguments.count == 3, let number = Int(CommandLine.arguments[2]) {
             let remote = Remote(CommandLine.arguments[1])
@@ -131,6 +132,12 @@ enum DiffTests {
         ]}}
         """.utf8))
         precondition(ticket.threads.map { $0.comments.map(\.id) } == [["first", "reply"], ["other"], ["orphan"]])
+        let described = try JSONDecoder().decode(LinearTicket.self, from: Data(#"""
+        {"id":"c","identifier":"A-3","title":"Third","state":{"name":"Todo"},
+         "description":"## Summary\n\nKeep the **selected** tab. See [the doc](https://example.com/doc).\n\n- `fileID` stays"}
+        """#.utf8))
+        precondition(described.preview == "Keep the selected tab. See the doc. fileID stays", described.preview)
+        precondition(ticket.preview.isEmpty || !ticket.preview.contains("\n"))
         print("Passed Linear pagination, duplicate and thread checks")
     }
 

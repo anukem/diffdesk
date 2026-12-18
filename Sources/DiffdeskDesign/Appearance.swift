@@ -89,14 +89,14 @@ package struct ThemePicker: View {
                         HStack {
                             Text(option.rawValue).fontWeight(.medium)
                             Spacer()
-                            if theme == option { Image(systemName: "checkmark").foregroundStyle(.blue) }
+                            if theme == option { Icon("checkmark").foregroundStyle(.blue) }
                         }
                         Text(Syntax.paint("let user = User(\"Alex\", 42)", palette: option.palette(dark: night)))
                             .codeFont(12)
                     }.padding(9).background(.background, in: RoundedRectangle(cornerRadius: 7))
                         .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(theme == option ? Color.blue : .primary.opacity(0.12)))
                         .contentShape(Rectangle())
-                }.buttonStyle(.plain).accessibilityAddTraits(theme == option ? .isSelected : [])
+                }.buttonStyle(.hover(radius: 7)).accessibilityAddTraits(theme == option ? .isSelected : [])
             }
         }.padding(14).frame(width: 268)
     }

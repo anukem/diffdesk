@@ -54,7 +54,7 @@ struct ReviewView: View {
         }
         .overlay(alignment: .bottom) {
             if let toast {
-                Label(toast, systemImage: "checkmark.circle.fill").uiFont(size: 12, weight: .medium)
+                IconLabel(toast, icon: "checkmark.circle.fill").uiFont(size: 12, weight: .medium)
                     .foregroundStyle(night ? Color.black : .white)
                     .padding(.horizontal, 12).frame(height: 30)
                     .background(night ? Color.white : Color(white: 0.13), in: Capsule())
@@ -99,8 +99,8 @@ struct ReviewView: View {
                 if showingReferences {
                     ReferenceControls(trail: review.trail) { review.trail.dismiss() }
                 } else {
-                    Button { inspector = false } label: { Image(systemName: "sidebar.right") }
-                        .buttonStyle(.plain).foregroundStyle(.secondary).help("Hide inspector")
+                    Button { inspector = false } label: { Icon("sidebar.right") }
+                        .buttonStyle(.hover).foregroundStyle(.secondary).help("Hide inspector")
                 }
             }.padding(16)
             if showingReferences {
@@ -123,13 +123,14 @@ struct ReviewView: View {
                 .overlay {
                     HStack {
                         Text(review.posting ? "Submitting…" : "Review changes")
-                        Image(systemName: "chevron.down")
+                        Icon("chevron.down")
                     }.uiFont(size: 12, weight: .medium).environment(\.interfaceSize, space.scaled(12))
                         .frame(maxWidth: .infinity, minHeight: 32)
                         .foregroundStyle(night ? Color.black : .white)
                         .background(night ? Color.white : Color(white: 0.13), in: RoundedRectangle(cornerRadius: 7))
                         .allowsHitTesting(false).accessibilityHidden(true)
-                }.disabled(review.posting).padding(16)
+                }.hoverHighlight(radius: 7, inset: 0, tint: night ? .black : .white, strength: 2.5)
+                .disabled(review.posting).padding(16)
             }
         }
     }
@@ -156,7 +157,7 @@ struct ReviewView: View {
                 if !finding, space.stack.count > 1,
                    let index = space.stack.firstIndex(where: { $0.url == review.session.source.pull?.url }) {
                     Button { stackOpen.toggle() } label: {
-                        Label("Stack \(index + 1)/\(space.stack.count)", systemImage: "square.stack")
+                        IconLabel("Stack \(index + 1)/\(space.stack.count)", icon: "square.stack")
                             .codeFont(11).fixedSize()
                     }.help("Browse PR stack").popover(isPresented: $stackOpen) {
                         ViewThatFits(in: .vertical) {
@@ -185,7 +186,7 @@ struct ReviewView: View {
                 }.fixedSize()
                 }
                 Button { filesOpen.toggle() } label: {
-                    Image(systemName: "list.bullet.indent")
+                    Icon("list.bullet.indent")
                 }.help("Changed files").popover(isPresented: $filesOpen) {
                     HStack {
                         Text("\(review.viewed.count)/\(review.files.count) reviewed")
@@ -202,15 +203,15 @@ struct ReviewView: View {
                         .onSubmit { review.search(1) }
                         .onExitCommand { finding = false; review.query = "" }
                     Text(review.hits.isEmpty ? "0" : "\(review.index + 1)/\(review.hits.count)").monospacedDigit()
-                    Button { review.search(-1) } label: { Image(systemName: "chevron.up") }.keyboardShortcut("g", modifiers: [.command,.shift])
-                    Button { review.search(1) } label: { Image(systemName: "chevron.down") }.keyboardShortcut("g")
+                    Button { review.search(-1) } label: { Icon("chevron.up") }.keyboardShortcut("g", modifiers: [.command,.shift])
+                    Button { review.search(1) } label: { Icon("chevron.down") }.keyboardShortcut("g")
                 }
                 Button {
                     finding.toggle()
                     if finding { review.overview = false; findFocus = true } else { review.query = "" }
-                } label: { Image(systemName: finding ? "xmark" : "magnifyingglass") }.keyboardShortcut("f")
+                } label: { Icon(finding ? "xmark" : "magnifyingglass") }.keyboardShortcut("f")
                 Button { notesOpen.toggle() } label: {
-                    Image(systemName: "bubble.left")
+                    Icon("bubble.left")
                         .overlay(alignment: .topTrailing) {
                             if !review.draft.comments.isEmpty || review.threads.contains(where: { !$0.isResolved }) {
                                 Circle().fill(.blue).frame(width: 5, height: 5).offset(x: 2, y: -2)
@@ -218,11 +219,12 @@ struct ReviewView: View {
                         }
                 }.help("Comments").popover(isPresented: $notesOpen) {
                     ScrollView { comments.padding() }.frame(width: 400, height: 310)
+                        .background { (night ? Color(white: 0.13) : Color.white).padding(-80) }
                 }
                 Button {
                     if review.trail.open { review.trail.dismiss(); inspector = false }
                     else { inspector.toggle() }
-                } label: { Image(systemName: "sidebar.right") }.help("Info and chat")
+                } label: { Icon("sidebar.right") }.help("Info and chat")
                 Menu {
                     Button("Quick actions…   ⌘K", action: showActions)
                     if review.source.repoRoot != nil {
@@ -232,6 +234,7 @@ struct ReviewView: View {
                     if review.source.pull?.state == "OPEN" { mergeOptions }
                     if let pull = review.source.pull, let url = URL(string: pull.url) {
                         Link("Open on GitHub", destination: url)
+                        if let graphite = URL(string: pull.graphiteURL) { Link("Open in Graphite", destination: graphite) }
                         if let issue = pull.issue {
                             Button(issue) { openTicket(issue) }
                         }
@@ -251,14 +254,19 @@ struct ReviewView: View {
                     Divider()
                     Button("Syntax themes…") { themesOpen = true }
                     Toggle("Dark mode", isOn: $night)
-                } label: { Image(systemName: "ellipsis") }.menuIndicator(.hidden).fixedSize()
+                } label: { Icon("ellipsis") }.buttonStyle(.plain).menuIndicator(.hidden).fixedSize().hoverHighlight()
                     .popover(isPresented: $themesOpen, arrowEdge: .bottom) { ThemePicker() }
-        }.buttonStyle(.plain).controlSize(.small).uiFont(size: 11)
+        }.buttonStyle(.hover).controlSize(.small).uiFont(size: 11)
     }
     private var comments: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Comments").uiFont(size: 13, weight: .semibold)
-            ForEach(review.threads) { thread in Discussion(review: review, thread: thread) }
+            ForEach(review.threads) { thread in
+                Discussion(review: review, thread: thread, jump: thread.isOutdated ? nil : {
+                    notesOpen = false
+                    review.jumpToThread(thread)
+                })
+            }
             if review.draft.comments.isEmpty && review.threads.isEmpty { Text("Click a line number to comment. Drag across line numbers for a range.").foregroundStyle(.secondary) }
             drafts
         }.frame(maxWidth: .infinity, alignment: .leading)
@@ -278,7 +286,7 @@ struct ReviewView: View {
                             Text("\(note.anchor.path):\(note.anchor.label)").uiFont(size: 10).foregroundStyle(.secondary)
                             Text(note.body).multilineTextAlignment(.leading)
                         }
-                    }.buttonStyle(.plain)
+                    }.buttonStyle(.hover)
                     Spacer()
                     Button("Edit") { notesOpen = false; review.composer = note }
                 }
@@ -292,12 +300,12 @@ struct ReviewView: View {
                     review.jump(file.id)
                 } label: {
                     HStack {
-                        Image(systemName: review.viewed.contains(file.id) ? "checkmark.circle.fill" : "doc")
+                        Icon(review.viewed.contains(file.id) ? "checkmark.circle.fill" : "doc")
                         Text(file.path).lineLimit(1).truncationMode(.head).help(file.path)
                         Spacer()
                         Delta(added: file.added, removed: file.removed)
                     }.padding(5).contentShape(Rectangle())
-                }.buttonStyle(.plain)
+                }.buttonStyle(.hover)
             }
         }
     }
@@ -331,6 +339,7 @@ struct ReviewView: View {
                         }
                     }
                 }.coordinateSpace(name: "diffRows").frame(maxWidth: .infinity)
+                    .background(VimScroll(enabled: review.reader.current == nil))
             }.task(id: review.target) {
                 guard let target = review.target else { return }
                 await Task.yield()
@@ -340,6 +349,51 @@ struct ReviewView: View {
             .onChange(of: review.writingReview) {
                 if review.overview && review.writingReview { proxy.scrollTo("overview", anchor: .top) }
             }
+        }
+    }
+}
+
+/// Scrolls the enclosing scroll view with j, k, gg and G, unless a text field has focus.
+struct VimScroll: NSViewRepresentable {
+    let enabled: Bool
+    func makeNSView(context: Context) -> Probe { Probe() }
+    func updateNSView(_ view: Probe, context: Context) { view.enabled = enabled && context.environment.isEnabled }
+
+    final class Probe: NSView {
+        var enabled = true
+        private var monitor: Any?
+        private var lastG = Date.distantPast
+
+        override func viewDidMoveToWindow() {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = window == nil ? nil : NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                self?.handle(event) == true ? nil : event
+            }
+        }
+
+        private func handle(_ event: NSEvent) -> Bool {
+            guard enabled, let window, event.window === window, !(window.firstResponder is NSText),
+                  event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
+                  let scroll = enclosingScrollView, let document = scroll.documentView else { return false }
+            let clip = scroll.contentView
+            let top = -scroll.contentInsets.top
+            let bottom = max(top, document.frame.height - clip.bounds.height + scroll.contentInsets.bottom)
+            let key = event.charactersIgnoringModifiers
+            let again = -lastG.timeIntervalSinceNow < 0.6
+            lastG = .distantPast
+            let y: CGFloat
+            switch key {
+            case "j": y = clip.bounds.minY + 54
+            case "k": y = clip.bounds.minY - 54
+            case "G": y = bottom
+            case "g":
+                guard again else { lastG = .now; return true }
+                y = top
+            default: return false
+            }
+            clip.scroll(to: NSPoint(x: clip.bounds.minX, y: min(max(y, top), bottom)))
+            scroll.reflectScrolledClipView(clip)
+            return true
         }
     }
 }

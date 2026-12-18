@@ -31,12 +31,8 @@ struct ReviewInfo: View {
                             Button {
                                 review.jumpToThread(thread)
                             } label: {
-                                VStack(alignment: .leading, spacing: 3) {
-                                    CommentText(bodyText: thread.comments.nodes.first?.displayBody ?? "View discussion").lineLimit(2)
-                                    Text("\((thread.path as NSString).lastPathComponent):\(thread.lineLabel)")
-                                        .codeFont(10).foregroundStyle(.secondary)
-                                }.multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
-                            }.buttonStyle(.plain).padding(.vertical, 5)
+                                ThreadPreview(thread: thread)
+                            }.buttonStyle(.hover(radius: 5)).padding(.vertical, 5).help(thread.comments.nodes.first?.displayBody ?? "")
                         }
                         if !resolved.isEmpty {
                             DisclosureGroup("Resolved · \(resolved.count)") {
@@ -56,7 +52,7 @@ struct ReviewInfo: View {
                                 Spacer(minLength: 0)
                                 if !checks.isEmpty { chevron(checksOpen) }
                             }.frame(minHeight: 25).contentShape(Rectangle())
-                        }.buttonStyle(.plain).disabled(checks.isEmpty)
+                        }.buttonStyle(.hover).disabled(checks.isEmpty)
                         if checksOpen {
                             ForEach(checks.indices, id: \.self) { i in
                                 Text(checks[i].label).padding(.vertical, 3)
@@ -73,12 +69,12 @@ struct ReviewInfo: View {
                             Spacer()
                             chevron(filesOpen)
                         }.frame(minHeight: 22).contentShape(Rectangle())
-                    }.buttonStyle(.plain).padding(.bottom, 4)
+                    }.buttonStyle(.hover).padding(.bottom, 4)
                     if filesOpen {
                         ForEach(review.files) { file in
                             Button { review.jump(file.id) } label: {
                                 HStack(spacing: 6) {
-                                    Image(systemName: review.viewed.contains(file.id) ? "checkmark.circle.fill" : "doc")
+                                    Icon(review.viewed.contains(file.id) ? "checkmark.circle.fill" : "doc", text: space.scaled(11))
                                         .foregroundStyle(.secondary)
                                     Text(file.name).lineLimit(1).truncationMode(.middle)
                                     Spacer(minLength: 2)
@@ -86,7 +82,7 @@ struct ReviewInfo: View {
                                 }.padding(.horizontal, 6).frame(minHeight: 25)
                                     .background(.primary.opacity(!review.overview && review.activeFile == file.id ? 0.055 : 0), in: RoundedRectangle(cornerRadius: 5))
                                     .contentShape(Rectangle())
-                            }.buttonStyle(.plain).help(file.path)
+                            }.buttonStyle(.hover(radius: 5)).help(file.path).padding(.vertical, 1.5)
                         }
                     }
                 }
@@ -95,7 +91,7 @@ struct ReviewInfo: View {
     }
 
     private func chevron(_ open: Bool) -> some View {
-        Image(systemName: open ? "chevron.down" : "chevron.right").foregroundStyle(.secondary)
+        Icon(open ? "chevron.down" : "chevron.right").foregroundStyle(.secondary)
     }
 
     private func key(_ title: String) -> some View {
@@ -105,7 +101,7 @@ struct ReviewInfo: View {
     private func property(_ title: String, _ icon: String, _ value: String, _ tint: Color = .secondary) -> some View {
         HStack(spacing: 6) {
             key(title)
-            Image(systemName: icon).foregroundStyle(tint).frame(width: 13)
+            Icon(icon, text: space.scaled(11)).foregroundStyle(tint).frame(width: 13)
             Text(value).lineLimit(1).truncationMode(.middle).textSelection(.enabled).help(value)
         }.frame(minHeight: 25)
     }
@@ -126,8 +122,8 @@ private struct ReviewerList: View {
                 Text("Reviewers").font(family.font(size: space.scaled(12), weight: .semibold))
                 if let entries { Text("\(entries.count)").uiFont(size: 10).foregroundStyle(.secondary) }
                 Spacer()
-                Button { refresh += 1 } label: { Image(systemName: "arrow.clockwise") }
-                    .buttonStyle(.plain).help("Refresh reviewers")
+                Button { refresh += 1 } label: { Icon("arrow.clockwise", text: space.scaled(12)) }
+                    .buttonStyle(.hover).help("Refresh reviewers")
             }.frame(minHeight: 22).padding(.bottom, 4)
             if failed {
                 Text("Couldn’t refresh reviewers.").foregroundStyle(.secondary)
@@ -141,23 +137,15 @@ private struct ReviewerList: View {
                         let tint: Color = entry.team ? .secondary : entry.name.utf8.count.isMultiple(of: 2) ? .indigo : .teal
                         Group {
                             if entry.team {
-                                Image(systemName: "person.2.fill").font(.system(size: 9)).foregroundStyle(.secondary)
+                                Icon("person.2.fill", text: space.scaled(11)).foregroundStyle(.secondary)
                             } else {
-                                AsyncImage(url: URL(string: "https://github.com/\(entry.name).png?size=48")) { phase in
-                                    if let image = phase.image {
-                                        image.resizable().scaledToFill().clipShape(Circle())
-                                    } else {
-                                        Text(entry.name.prefix(2).uppercased()).font(family.font(size: min(10, space.scaled(9)), weight: .medium))
-                                            .foregroundStyle(tint)
-                                    }
-                                }
+                                Avatar(url: URL(string: "https://github.com/\(entry.name).png?size=48"),
+                                       initials: String(entry.name.prefix(2).uppercased()), text: space.scaled(11), tint: tint)
                             }
-                        }.frame(width: 18, height: 18).background(tint.opacity(0.13), in: Circle())
-                            .overlay(Circle().strokeBorder(.primary.opacity(0.1), lineWidth: 0.5))
-                            .accessibilityHidden(true)
+                        }.accessibilityHidden(true)
                         Text(entry.name).fontWeight(.medium).lineLimit(1).help(entry.name)
                         Spacer(minLength: 2)
-                        Image(systemName: icon(entry.status))
+                        Icon(icon(entry.status), text: space.scaled(11))
                             .foregroundStyle(entry.status == .approved ? Color.green : entry.status == .changes ? .orange : .secondary)
                             .frame(width: 14).help(entry.status.rawValue).accessibilityLabel(entry.status.rawValue)
                     }.frame(minHeight: 28).accessibilityElement(children: .combine)

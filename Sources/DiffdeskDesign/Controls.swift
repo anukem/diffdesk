@@ -38,6 +38,7 @@ package struct ReviewTabStyle: ButtonStyle {
                     }
             }
             .contentShape(Capsule())
+            .hoverHighlight(radius: 10, inset: 0)
     }
 }
 
@@ -57,7 +58,7 @@ package struct FileHeader: View {
                 folded.toggle()
             } label: {
                 HStack(spacing: 7) {
-                    Image(systemName: folded ? "chevron.right" : "chevron.down")
+                    Icon(folded ? "chevron.right" : "chevron.down")
                     Text(file.name).fontWeight(.semibold).layoutPriority(1)
                     Text((file.path as NSString).deletingLastPathComponent).foregroundStyle(.secondary).truncationMode(.middle)
                     if file.status == "added" {
@@ -67,12 +68,143 @@ package struct FileHeader: View {
                     if file.status == "renamed" { Text("from \(file.before ?? "")").foregroundStyle(.secondary) }
                     Spacer()
                 }.contentShape(Rectangle())
-            }.buttonStyle(.plain).lineLimit(1).help(file.path)
+            }.buttonStyle(.hover).lineLimit(1).help(file.path)
             Delta(added: file.added, removed: file.removed)
             Toggle("Reviewed", isOn: $reviewed)
                 .toggleStyle(.checkbox).controlSize(.small)
         }.uiFont(size: 11).padding(.horizontal, 12).frame(minHeight: 26)
             .background(.primary.opacity(0.018)).background(.background)
             .overlay(alignment: .bottom) { Divider().opacity(0.55) }
+    }
+}
+
+/// Tints a control while the pointer is over it, so it reads as clickable.
+package struct HoverHighlight: ViewModifier {
+    var radius: CGFloat = 5
+    var inset: CGFloat = 4
+    var tint = Color.primary
+    var strength = 1.0
+    var pressed = false
+    var dimsDisabled = false
+    @State private var hovered = false
+    @Environment(\.isEnabled) private var enabled
+
+    package func body(content: Content) -> some View {
+        content
+            .overlay {
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .fill(tint.opacity(!enabled ? 0 : strength * (pressed ? 0.13 : hovered ? 0.07 : 0)))
+                    .padding(-inset).allowsHitTesting(false)
+            }
+            .opacity(dimsDisabled && !enabled ? 0.4 : 1)
+            .onHover { hovered = $0 }
+            .animation(.easeOut(duration: 0.1), value: hovered)
+    }
+}
+
+/// A plain button that highlights on hover and darkens while pressed.
+package struct HoverButtonStyle: ButtonStyle {
+    var radius: CGFloat = 5
+    var inset: CGFloat = 4
+    var tint = Color.primary
+    var strength = 1.0
+
+    package func makeBody(configuration: Configuration) -> some View {
+        configuration.label.modifier(HoverHighlight(radius: radius, inset: inset, tint: tint, strength: strength,
+                                                    pressed: configuration.isPressed, dimsDisabled: true))
+    }
+}
+
+package extension ButtonStyle where Self == HoverButtonStyle {
+    static var hover: Self { .init() }
+    /// For labels that draw their own shape: the highlight matches it instead of extending past it.
+    static func hover(radius: CGFloat, tint: Color = .primary, strength: Double = 1) -> Self {
+        .init(radius: radius, inset: 0, tint: tint, strength: strength)
+    }
+}
+
+package extension View {
+    func hoverHighlight(radius: CGFloat = 5, inset: CGFloat = 4, tint: Color = .primary, strength: Double = 1) -> some View {
+        modifier(HoverHighlight(radius: radius, inset: inset, tint: tint, strength: strength))
+    }
+}
+
+/// Sizes a square just under the size of the text beside it, so an icon is never bigger than its label.
+/// Text here is drawn at `interfaceSize`; pass `text` where the neighbouring text sets its own size.
+private struct IconSize: ViewModifier {
+    let text: CGFloat?
+    @Environment(\.interfaceSize) private var interfaceSize
+    func body(content: Content) -> some View {
+        let side = (text ?? interfaceSize ?? 11) * 0.95
+        content.frame(width: side, height: side)
+    }
+}
+
+package extension View {
+    /// Gives a custom glyph the same box as an `Icon`.
+    func iconSized(text: CGFloat? = nil) -> some View { modifier(IconSize(text: text)) }
+}
+
+/// A symbol scaled to the text beside it. Every icon in the app uses it, so icons near the same text match.
+package struct Icon: View {
+    let name: String
+    let text: CGFloat?
+    package init(_ name: String, text: CGFloat? = nil) {
+        self.name = name
+        self.text = text
+    }
+    package var body: some View {
+        // Plain strokes fill their whole box and read larger than outlined symbols, so they are drawn smaller.
+        let strokes = ["xmark", "plus", "checkmark"].contains(name) || name.hasPrefix("chevron")
+        Image(systemName: name).resizable().scaledToFit().scaleEffect(strokes ? 0.75 : 1).iconSized(text: text)
+    }
+}
+
+/// A face in a circle, or initials when the image is missing. Sized relative to the text beside it, like an icon but larger so faces stay recognizable.
+package struct Avatar: View {
+    @Environment(\.interfaceSize) private var interfaceSize
+    let url: URL?
+    let initials: String
+    let text: CGFloat?
+    let tint: Color?
+    package init(url: URL? = nil, initials: String, text: CGFloat? = nil, tint: Color? = nil) {
+        self.url = url
+        self.initials = initials
+        self.text = text
+        self.tint = tint
+    }
+    package var body: some View {
+        let side = (text ?? interfaceSize ?? 11) * 1.6
+        AsyncImage(url: url) { phase in
+            if let image = phase.image {
+                image.resizable().scaledToFill()
+            } else {
+                Text(initials).font(.system(size: max(4, side * 0.42), weight: .medium))
+                    .foregroundStyle(tint == nil ? Color.secondary : Color.white)
+            }
+        }
+        .frame(width: side, height: side)
+        .background(tint != nil ? AnyShapeStyle(tint!) : AnyShapeStyle(.quaternary), in: Circle())
+        .clipShape(Circle())
+        .overlay(Circle().strokeBorder(.primary.opacity(0.1), lineWidth: 0.5))
+        .accessibilityHidden(true)
+    }
+}
+
+/// An icon followed by its title.
+package struct IconLabel: View {
+    let title: String
+    let icon: String
+    let text: CGFloat?
+    package init(_ title: some StringProtocol, icon: String, text: CGFloat? = nil) {
+        self.title = String(title)
+        self.icon = icon
+        self.text = text
+    }
+    package var body: some View {
+        HStack(spacing: 5) {
+            Icon(icon, text: text)
+            Text(verbatim: title)
+        }
     }
 }

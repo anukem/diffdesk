@@ -20,14 +20,14 @@ package struct SidebarSection: View {
         Button { collapsed.toggle() } label: {
             HStack(spacing: 6) {
                 if let icon {
-                    Image(systemName: collapsed ? "chevron.right" : hovered ? "chevron.down" : icon)
-                        .frame(width: 18).font(.system(size: 11))
+                    Icon(collapsed ? "chevron.right" : hovered ? "chevron.down" : icon)
+                        .frame(width: 18)
                 }
                 Text(title).lineLimit(1)
                 Text(String(count)).monospacedDigit().foregroundStyle(.tertiary)
                 if icon == nil {
-                    Image(systemName: collapsed ? "chevron.right" : "chevron.down")
-                        .font(.system(size: 7, weight: .bold)).foregroundStyle(.tertiary)
+                    Icon(collapsed ? "chevron.right" : "chevron.down")
+                        .fontWeight(.bold).foregroundStyle(.tertiary)
                 }
                 Spacer(minLength: 0)
             }.uiFont(size: 12).foregroundStyle(.secondary)
@@ -65,7 +65,7 @@ package struct SidebarRow: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title).uiFont(size: 13).foregroundStyle(.primary)
                     HStack(spacing: 5) {
-                        Image(systemName: icon).font(.system(size: 10))
+                        Icon(icon)
                         Text(status).foregroundStyle(tint)
                         if let detail {
                             Text("·")
@@ -148,19 +148,19 @@ package struct PullRow: View {
             HStack(spacing: 7) {
                 PullGlyph().stroke(tint, style: StrokeStyle(lineWidth: 1.3, lineCap: .round, lineJoin: .round,
                                                            dash: pull.isDraft && pull.state == "OPEN" ? [1.6, 1.8] : []))
-                    .frame(width: 13, height: 13).frame(width: 14)
+                    .iconSized()
                 (Text(title[..<split]).foregroundStyle(.secondary) + Text(subject).foregroundStyle(.primary))
                     .lineLimit(1).truncationMode(.tail)
                 Spacer(minLength: 4)
                 if hovered { Text(verbatim: "#\(pull.number)").codeFont(10).foregroundStyle(.secondary).fixedSize() }
                 Group {
                     switch checks {
-                    case "SUCCESS": Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).help("Checks passed")
-                    case "FAILURE", "ERROR": Image(systemName: "xmark.circle.fill").foregroundStyle(.red).help("Checks failed")
-                    case .some: Image(systemName: "circle.dotted").foregroundStyle(.orange).help("Checks running")
+                    case "SUCCESS": Icon("checkmark.circle.fill").foregroundStyle(.green).help("Checks passed")
+                    case "FAILURE", "ERROR": Icon("xmark.circle.fill").foregroundStyle(.red).help("Checks failed")
+                    case .some: Icon("circle.dotted").foregroundStyle(.orange).help("Checks running")
                     case nil: Color.clear
                     }
-                }.font(.system(size: 10)).frame(width: 12)
+                }.iconSized()
                 Text(SidebarRow.shortAge(pull.updatedAt) ?? "").foregroundStyle(.secondary).monospacedDigit()
                     .frame(minWidth: 24, alignment: .trailing)
             }.uiFont(size: 12).padding(.horizontal, 8).frame(height: 26)

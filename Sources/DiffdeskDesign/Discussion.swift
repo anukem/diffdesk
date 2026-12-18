@@ -8,15 +8,8 @@ package struct CommentHeader: View {
     package var body: some View {
         let login = comment.author?.login ?? "GitHub"
         HStack(spacing: 7) {
-            AsyncImage(url: comment.author == nil ? nil : URL(string: "https://github.com/\(login).png?size=48")) { phase in
-                if let image = phase.image {
-                    image.resizable().scaledToFill()
-                } else {
-                    Text(comment.isDevin ? "DE" : login.prefix(2).uppercased())
-                        .font(.system(size: 9, weight: .medium)).foregroundStyle(.secondary)
-                }
-            }.frame(width: 18, height: 18).background(.quaternary).clipShape(Circle())
-                .overlay(Circle().strokeBorder(.primary.opacity(0.1), lineWidth: 0.5))
+            Avatar(url: comment.author == nil ? nil : URL(string: "https://github.com/\(login).png?size=48"),
+                   initials: comment.isDevin ? "DE" : String(login.prefix(2).uppercased()))
             Text(comment.isDevin ? "Devin" : login).fontWeight(.medium).lineLimit(1).help(login)
             if let raw = comment.createdAt, let date = ISO8601DateFormatter().date(from: raw) {
                 Text(ago(date)).foregroundStyle(.secondary).lineLimit(1).help(date.formatted())
@@ -79,17 +72,17 @@ package struct Discussion: View {
                         if thread.isOutdated { Text("Outdated").foregroundStyle(.secondary) }
                         if !expanded {
                             if comments.count > 1 {
-                                Label("\(comments.count)", systemImage: "bubble.left").foregroundStyle(.secondary)
+                                IconLabel("\(comments.count)", icon: "bubble.left").foregroundStyle(.secondary)
                             }
-                            Image(systemName: "chevron.down").font(.caption2).foregroundStyle(.secondary)
+                            Icon("chevron.down").foregroundStyle(.secondary)
                         }
                     }.contentShape(Rectangle())
-                }.buttonStyle(.plain)
+                }.buttonStyle(.hover)
                 if expanded, let first = comments.first { controls(first) }
                 Button(action: resolve) {
-                    Image(systemName: thread.isResolved ? "checkmark.circle.fill" : "checkmark.circle")
+                    Icon(thread.isResolved ? "checkmark.circle.fill" : "checkmark.circle")
                         .foregroundStyle(thread.isResolved ? Color.green : .secondary)
-                }.buttonStyle(.plain).disabled(posting).help(thread.isResolved ? "Reopen thread" : "Resolve thread")
+                }.buttonStyle(.hover).disabled(posting).help(thread.isResolved ? "Reopen thread" : "Resolve thread")
             }.padding(.horizontal, side).padding(.vertical, inline ? 10 : 0)
             if expanded {
                 ForEach(comments) { comment in
@@ -107,17 +100,19 @@ package struct Discussion: View {
                         reactions(comment)
                     }.padding(.leading, 25).padding(.horizontal, side).padding(.bottom, 12)
                         .padding(.top, inline || comment.id != comments.first?.id ? 0 : 8)
+                        .contentShape(Rectangle())
+                        .onTapGesture { jump?() }
                 }
                 Divider()
                 HStack(alignment: .center, spacing: 8) {
                     TextField("Leave a reply…", text: $reply, axis: .vertical).lineLimit(1...8).textFieldStyle(.plain)
                         .onSubmit { if !blank { send(reply) } }
                     Button { send(reply) } label: {
-                        Image(systemName: "arrow.up").font(.system(size: 9, weight: .bold))
+                        Icon("arrow.up").fontWeight(.bold)
                             .foregroundStyle(blank ? Color.secondary : Color.white)
                             .frame(width: 18, height: 18)
                             .background(blank ? Color.primary.opacity(0.06) : Color.blue, in: Circle())
-                    }.buttonStyle(.plain).disabled(blank).help("Send reply (Return)")
+                    }.buttonStyle(.hover(radius: 9, tint: .white, strength: 3)).disabled(blank).help("Send reply (Return)")
                 }.padding(.horizontal, side).padding(.vertical, 9).disabled(posting)
             }
         }.uiFont(size: 11)
@@ -148,7 +143,7 @@ package struct Discussion: View {
                     }.padding(.horizontal, 8).frame(height: 22)
                         .background(group.viewerHasReacted ? Color.blue.opacity(0.1) : .clear, in: Capsule())
                         .overlay(Capsule().strokeBorder(group.viewerHasReacted ? Color.blue.opacity(0.45) : Color.primary.opacity(0.14)))
-                        .contentShape(Capsule())
+                        .contentShape(Capsule()).hoverHighlight(radius: 11, inset: 0)
                         .onTapGesture { if !posting { react?(comment.id, group.content, group.viewerHasReacted) } }
                         .accessibilityAddTraits(.isButton)
                         .help(group.viewerHasReacted ? "Remove your reaction" : "React")
@@ -160,8 +155,8 @@ package struct Discussion: View {
     /// Add a reaction to, or delete, one comment.
     @ViewBuilder private func controls(_ comment: ThreadInfo.Comment) -> some View {
         if let react {
-            Button { picking = comment.id } label: { Image(systemName: "face.smiling") }
-                .buttonStyle(.plain).foregroundStyle(.secondary).disabled(posting).help("Add reaction")
+            Button { picking = comment.id } label: { Icon("face.smiling") }
+                .buttonStyle(.hover).foregroundStyle(.secondary).disabled(posting).help("Add reaction")
                 .popover(isPresented: Binding(get: { picking == comment.id }, set: { if !$0 { picking = nil } }), arrowEdge: .bottom) {
                     HStack(spacing: 2) {
                         ForEach(ThreadInfo.Comment.Reaction.order, id: \.self) { content in
@@ -173,7 +168,7 @@ package struct Discussion: View {
                                 Text(ThreadInfo.Comment.Reaction.emoji[content] ?? content).font(.system(size: 16))
                                     .frame(width: 30, height: 30)
                                     .background(mine ? Color.blue.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: 6))
-                            }.buttonStyle(.plain).help(mine ? "Remove your reaction" : "React")
+                            }.buttonStyle(.hover(radius: 6)).help(mine ? "Remove your reaction" : "React")
                         }
                     }.padding(6)
                 }
@@ -183,8 +178,8 @@ package struct Discussion: View {
 
     @ViewBuilder private func trash(_ comment: ThreadInfo.Comment) -> some View {
         if let delete, comment.viewerCanDelete == true {
-            Button { delete(comment.id) } label: { Image(systemName: "trash") }
-                .buttonStyle(.plain).foregroundStyle(.secondary).disabled(posting).help("Delete comment")
+            Button { delete(comment.id) } label: { Icon("trash") }
+                .buttonStyle(.hover).foregroundStyle(.secondary).disabled(posting).help("Delete comment")
         }
     }
 
@@ -195,11 +190,11 @@ package struct Discussion: View {
                 Text("·")
             }
             Text("L\(thread.lineLabel)")
-            if jump != nil { Image(systemName: "arrow.up.right") }
+            if jump != nil { Icon("arrow.up.right") }
         }.codeFont(10).foregroundStyle(.secondary)
         return Group {
             if let jump {
-                Button(action: jump) { label }.buttonStyle(.plain).help("View \(thread.path) in diff")
+                Button(action: jump) { label }.buttonStyle(.hover).help("View \(thread.path) in diff")
             } else { label.help(thread.path) }
         }
     }

@@ -9,7 +9,7 @@ package func registerDiffdeskFonts() {
     }
 }
 
-/// The one interface typeface. Code uses Geist Mono.
+/// The one interface typeface. Code uses Devin Mono.
 package enum InterfaceFont: String {
     case inter = "Inter"
 
@@ -61,8 +61,8 @@ private struct InterfaceStyle: ViewModifier {
 }
 
 extension Font {
-    private static let regularCodeFace = NSFont(name: "GeistMono-Regular", size: 12)?.fontName ?? "GeistMono-Regular"
-    private static let boldCodeFace = NSFont(name: "GeistMono-SemiBold", size: 12)?.fontName ?? "GeistMono-SemiBold"
+    private static let regularCodeFace = NSFont(name: "Devin-Mono-Light", size: 12)?.fontName ?? "Devin-Mono-Light"
+    private static let boldCodeFace = NSFont(name: "Devin-Mono", size: 12)?.fontName ?? "Devin-Mono"
 
     package static func code(_ size: CGFloat, bold: Bool = false) -> Font {
         .custom(bold ? boldCodeFace : regularCodeFace, fixedSize: size)

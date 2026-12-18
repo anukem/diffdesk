@@ -8,6 +8,7 @@ build:
 	swift build -c release --product DiffdeskApp
 	swift build -c release --product diffdesk
 	mkdir -p "$(APP)/MacOS" "$(APP)/Resources"
+	rm -rf "$(APP)/Resources/NativeDiffdesk_DiffdeskDesign.bundle"
 	cp -R $(RESOURCES) "$(APP)/Resources/"
 	cp Diffdesk.icns "$(APP)/Resources/"
 	cp .build/release/DiffdeskApp .build/release/diffdesk "$(APP)/MacOS/"
@@ -17,6 +18,7 @@ build:
 catalog:
 	swift build -c release --product DesignCatalog
 	mkdir -p "$(CATALOG)/MacOS" "$(CATALOG)/Resources"
+	rm -rf "$(CATALOG)/Resources/NativeDiffdesk_DiffdeskDesign.bundle"
 	cp -R $(RESOURCES) "$(CATALOG)/Resources/"
 	cp -R .build/release/NativeDiffdesk_DesignCatalog.bundle "$(CATALOG)/Resources/"
 	cp Diffdesk.icns "$(CATALOG)/Resources/"

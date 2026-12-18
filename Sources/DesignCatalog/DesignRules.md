@@ -12,7 +12,8 @@ Use Linear's compact navigation and Polaris's clear actions. When they pull in d
 - **Code:** let the diff use the available width. Keep gutters aligned across changed, selected, and wrapped lines. Don't apply the prose width limit to code.
 
 ## Make hierarchy visible
-- **Type:** use Inter for the interface. Start with 10–11 pt for chrome, 12–14 pt for reading, and 18–23 pt for page titles. Use Geist Mono for code and numeric diffs.
+- **Type:** use Inter for the interface. Start with 10–11 pt for chrome, 12–14 pt for reading, and 18–23 pt for page titles. Use Devin Mono for code and numeric diffs.
+- **Icons:** use the shared `Icon` component, which sizes a symbol just under the size of the text beside it. An icon is never bigger than its label, and icons beside the same text match.
 - **Emphasis:** use weight and spacing before color. Keep supporting text secondary, not illegible. Give the active item a persistent marker distinct from hover and keyboard focus.
 - **Meaning:** in diffs, use red and green for deletions and additions, with minus and plus signs. Use blue for navigation and selection. Never rely on color alone for status or errors.
 - **Appearance:** use semantic foreground and surface colors. Check light and dark modes separately. Target at least 4.5:1 contrast for normal text and 3:1 for large text and essential control boundaries.

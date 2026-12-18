@@ -15,7 +15,7 @@ Launch the app through its CLI from a Git checkout, for example
 ## Layout
 
 - `Sources/DiffdeskCore`: Git, GitHub (`gh`), Linear, diff parsing and dependency tracing. No UI.
-- `Sources/DiffdeskDesign`: shared SwiftUI components and the bundled fonts (Inter, Geist Mono).
+- `Sources/DiffdeskDesign`: shared SwiftUI components and the bundled fonts (Inter, Devin Mono).
 - `Sources/DiffdeskApp`: the review app.
 - `Sources/DesignCatalog`: the catalog app, which uses local fixtures only.
 - `Sources/Launcher`: the `diffdesk` command-line launcher.

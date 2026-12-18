@@ -7,7 +7,7 @@ with the Command Line Tools, without XCTest.
 For a standalone design audit, run `make catalog && open ".build/Diffdesk Design.app"`
 or `swift run DesignCatalog`. The catalog and review app import the same
 `DiffdeskDesign` SwiftUI components and bundled fonts. The interface uses
-Inter and code uses Geist Mono. Both are bundled.
+Inter and code uses Devin Mono. Both are bundled.
 The catalog uses local fixtures only. Choose a width and Light, Dark, or Both
 to compare states. The reset button clears the preview's interactions.
 
@@ -52,7 +52,8 @@ export. Drafts and receipts use `~/.diffdesk/sessions`; reviewed files share
 
 Run `pr <number|url>` in the corresponding checkout with `gh` authenticated.
 Missing commits are fetched without checking out the branch. Cmd-\\ toggles
-the inbox. Pick a review to open another tab. To review lists personal
+the inbox. Pick a review to open another tab. Open PR tabs are
+remembered per checkout and reopen on the next launch. To review lists personal
 requests first, then team requests, with no duplicates. GitHub returns up
 to 100 results per search (direct and combined). PR stack follows base/head
 branch names among up to 500 open PRs.
@@ -78,12 +79,17 @@ Graphite uses `gt log --stack` and `gt info`; `stack` starts on a tracked
 branch with a parent. Tabs retain drafts. Local export closes the whole app;
 the CLI waits for the original review.
 
-Click the Linear icon below Home and enter a read-only personal API key
-from Linear's Settings > Security & access. Diffdesk saves the key in macOS
-Keychain and lists all tickets assigned to that account in the workspace,
-including archived tickets. Search by ID, title, or status. Click a ticket
-to read its description and up to 100 comments inside Diffdesk. Click
-Review to return to the diff.
+Click the Linear icon below Home to open your assigned tickets as a full
+page. The first time, enter a read-only personal API key from Linear's
+Settings > Security & access. Diffdesk saves the key in macOS Keychain.
+Each row shows the day of the last update, the ticket ID, its title and the
+start of its description. A blue dot marks a ticket updated since you last
+opened it in Diffdesk. Done, Cancelled and Archived tickets collapse to one
+row each; click a row to list them. Hover a ticket and press Cmd-Return to
+open it in Linear. Cmd-F searches by ID, title or status, including finished
+tickets. Click a ticket to read its description and up to 100 comments in
+place, then Tickets to go back. The review keeps its scroll position and
+drafts while the page is open. Click Home or the Linear icon again to return.
 
 Diffdesk reads the Linear key once per app process and never writes it to
 the review cache. On a trusted build, choose **Always Allow** in the macOS
@@ -93,14 +99,20 @@ Create a Certificate, name it `Diffdesk Local`, and choose Self Signed Root
 and Code Signing. `make build` uses that identity when valid, otherwise it
 signs ad hoc. To select an existing identity, use `make build SIGN_IDENTITY="name or SHA-1"`.
 
+Icons take their size from the text beside them, so they scale with the text size.
+
 The ellipsis menu offers five syntax themes and dark mode. Use Shift-Cmd-D
 to switch between dark and light. Both settings persist.
 
 Cmd-+ (or Cmd-=) and Cmd-- resize text across the workspace and all tabs.
 Cmd-0 resets to the 8 pt baseline. Diffdesk remembers the zoom level between launches.
 
+In the diff, `j` and `k` scroll down and up, `gg` jumps to the top and `G`
+to the bottom. The keys are ignored while a text field has focus.
+
 Cmd-K opens quick actions, including approval and copying a branch name or
-Graphite PR link. Cmd-P searches changed files. Use arrows and Return to
+Graphite PR link. Type a pull request number there, such as `123` or `#123`,
+and press Return to open that PR in a new tab. Cmd-P searches changed files. Use arrows and Return to
 select a result, or Escape to dismiss.
 
 Cmd-O searches Git-tracked files, including unchanged files. The read-only
@@ -138,3 +150,8 @@ preview it or remove it with the x before sending.
 
 Chat uses `claude` on PATH. Asking a question includes the diff (including
 folded files), prior messages and open source preview. It never runs automatically.
+
+## License
+
+MIT. See `LICENSE`. The bundled fonts are under the SIL Open Font License; their
+license texts are in `Sources/DiffdeskDesign/Fonts`.

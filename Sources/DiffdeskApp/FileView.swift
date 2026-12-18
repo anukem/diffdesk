@@ -41,7 +41,7 @@ struct FileBody: View {
         if review.folded.contains(file.id) {
             if file.isTest && !review.viewed.contains(file.id) {
                 Button("Test file hidden · Show changes") { review.folded.remove(file.id) }
-                    .buttonStyle(.plain).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(10).background(.background)
+                    .buttonStyle(.hover).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(10).background(.background)
             }
         } else if file.hunks.isEmpty {
             Text(file.binary ? "Binary file" : "File metadata changed").foregroundStyle(.secondary).padding()
@@ -73,13 +73,13 @@ struct FileBody: View {
                             ForEach(review.draft.comments.filter { $0.anchor.path == file.path && $0.anchor.lineId == row.id }) { note in
                                 Button { review.composer = note } label: {
                                     HStack {
-                                        Image(systemName: "bubble.left")
+                                        Icon("bubble.left")
                                         Text(note.severity.capitalized).bold()
                                         Text(note.anchor.label).codeFont(11).foregroundStyle(.secondary)
                                         Text(note.body).multilineTextAlignment(.leading)
                                         Spacer()
                                     }.padding(12).background(.blue.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
-                                }.buttonStyle(.plain).padding(8).background(.background)
+                                }.buttonStyle(.hover(radius: 8)).padding(8).background(.background)
                             }
                         }
                     }
@@ -96,10 +96,10 @@ struct FileBody: View {
             review.toggleContext(file, key: key, from: max(1,from), until: until)
         } label: {
             HStack {
-                Image(systemName: open ? "arrow.down.and.line.horizontal.and.arrow.up" : "arrow.up.and.down")
+                Icon(open ? "arrow.down.and.line.horizontal.and.arrow.up" : "arrow.up.and.down")
                 Text(open ? "Hide context" : until.map { "\($0 - from) unchanged lines" } ?? "Show remaining context")
             }.uiFont(size: 10).frame(maxWidth: .infinity).padding(.vertical, 2).contentShape(Rectangle())
-        }.buttonStyle(.plain).disabled(review.source.repoRoot == nil || file.after == nil)
+        }.buttonStyle(.hover).disabled(review.source.repoRoot == nil || file.after == nil)
             .foregroundStyle(.secondary).background(.background)
         if let rows = review.expanded[key] {
             ForEach(rows) { row in line(row, nil) }
@@ -169,13 +169,13 @@ struct FileBody: View {
                     HStack(spacing: 14) {
                         Button {
                             attach(pendingRows)
-                        } label: { Label("Add to Chat", systemImage: "bubble.left") }
+                        } label: { IconLabel("Add to Chat", icon: "bubble.left") }
                         Button {
                             guard let first = pendingRows.first else { return }
                             pendingRows = []
                             comment(first, in: hunk, end: row)
-                        } label: { Label("Comment", systemImage: "plus.bubble") }
-                    }.buttonStyle(.plain).padding(12)
+                        } label: { IconLabel("Comment", icon: "plus.bubble") }
+                    }.buttonStyle(.hover).padding(12)
                 }
                 .accessibilityAddTraits(.isButton)
                 .accessibilityAction {
@@ -222,8 +222,8 @@ struct FileBody: View {
                     Button {
                         review.replacement = row.text
                         review.edit = row
-                    } label: { Image(systemName: "pencil").foregroundStyle(.secondary) }
-                        .buttonStyle(.plain).help("Edit line").opacity(hovered == row.id ? 1 : 0)
+                    } label: { Icon("pencil").foregroundStyle(.secondary) }
+                        .buttonStyle(.hover).help("Edit line").opacity(hovered == row.id ? 1 : 0)
                 }
             }
         }.codeLine(size: size).padding(.trailing, 8)

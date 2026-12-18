@@ -12,6 +12,6 @@ let package = Package(
         .executableTarget(name: "DiffdeskApp", dependencies: ["DiffdeskCore", "DiffdeskDesign"]),
         .executableTarget(name: "DesignCatalog", dependencies: ["DiffdeskCore", "DiffdeskDesign"],
                           resources: [.copy("DesignRules.md")]),
-        .executableTarget(name: "CoreTests", dependencies: ["DiffdeskCore"], path: "Tests/CoreTests")
+        .executableTarget(name: "CoreTests", dependencies: ["DiffdeskCore", "DiffdeskDesign"], path: "Tests/CoreTests")
     ]
 )

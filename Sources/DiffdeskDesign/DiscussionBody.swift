@@ -2,6 +2,13 @@ import Foundation
 import SwiftUI
 
 package struct DiscussionBody: View {
+    package static func severity(_ text: String) -> Color? {
+        text.first.flatMap { severities[String($0)] }
+    }
+    package static func droppingMarker(_ text: String) -> String {
+        guard let first = text.first, severities[String(first)] != nil else { return text }
+        return String(text.dropFirst()).trimmingCharacters(in: .whitespaces)
+    }
     private struct Block {
         let summary: String?
         let markdown: String
@@ -9,7 +16,7 @@ package struct DiscussionBody: View {
     }
     private let blocks: [Block]
 
-    private static let severities: [String: Color] = [
+    package static let severities: [String: Color] = [
         "🔴": .red, "🟠": .orange, "🟡": .yellow, "🔵": .blue, "🟢": .green, "⚪": .gray
     ]
 
@@ -68,12 +75,12 @@ package struct DiscussionBody: View {
             VStack(alignment: .leading, spacing: 5) {
                 Button { open.toggle() } label: {
                     HStack(alignment: .firstTextBaseline, spacing: 5) {
-                        Image(systemName: "chevron.right").font(.system(size: 8, weight: .semibold))
+                        Icon("chevron.right").fontWeight(.semibold)
                             .rotationEffect(.degrees(open ? 90 : 0))
                         CommentText(bodyText: summary).uiFont(size: 12)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }.foregroundStyle(.secondary).contentShape(Rectangle())
-                }.buttonStyle(.plain)
+                }.buttonStyle(.hover)
                 if open {
                     DescriptionText(markdown: markdown)
                         .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 14)

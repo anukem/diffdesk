@@ -46,7 +46,7 @@ struct Specimen: View {
                     }
                 }
                 Divider()
-                Text("Geist Mono").font(.code(16, bold: true))
+                Text("Devin Mono").font(.code(16, bold: true))
                 ForEach([10, 12, 14], id: \.self) { size in
                     Text("let total = added + removed").codeLine(size: CGFloat(size))
                 }
@@ -89,9 +89,13 @@ struct Specimen: View {
                 Divider()
                 DescriptionText(markdown: "")
             case .list:
-                VStack(alignment: .leading, spacing: 10) {
-                    LinearList(tickets: Fixtures.tickets, search: $query, collapsed: $collapsed, selected: $selected)
-                }.frame(height: 430).controlSize(.small)
+                TextField("Search tickets", text: $query).textFieldStyle(.roundedBorder).controlSize(.small).frame(maxWidth: 240)
+                ScrollView {
+                    LinearList(tickets: Fixtures.tickets, search: query, unread: ["UI-111"], expanded: $collapsed) {
+                        selected = $0.identifier
+                    }
+                }.frame(height: 430)
+                Text(selected.map { "Opened \($0)" } ?? "Click a row to open it.").foregroundStyle(.secondary)
             case .ticket:
                 Toggle("Long title", isOn: $longText).toggleStyle(.switch).controlSize(.small)
                 if closed {
@@ -160,6 +164,7 @@ private enum Fixtures {
         ]
         return fixture(["id": String(index), "identifier": "UI-\(110 + index)", "title": item.3,
                         "state": ["name": item.0, "type": item.1, "color": item.2], "description": description,
+                        "url": "https://example.com/ticket/UI-\(110 + index)",
                         "assignee": ["displayName": "Sam Rivera"], "priorityLabel": "High", "updatedAt": Date.now.addingTimeInterval(-7200).ISO8601Format(), "comments": ["nodes": comments]])
     }
 

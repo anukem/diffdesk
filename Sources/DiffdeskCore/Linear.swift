@@ -37,6 +37,19 @@ package struct LinearTicket: Decodable, Identifiable {
         }.sorted { $0.comments[0].createdAt < $1.comments[0].createdAt }
     }
     package let priorityLabel, description, updatedAt: String?
+    package let url: URL?
+    /// The start of the description as one plain line, for list rows.
+    package var preview: String {
+        let lines = (description ?? "").split(whereSeparator: \.isNewline).compactMap { raw -> String? in
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            // Headings such as "## Summary" say nothing about the ticket.
+            guard !line.isEmpty, !line.hasPrefix("#") else { return nil }
+            return line.replacing(#/^(?:[-+*]|\d+\.)\s+(?:\[[ xX]\]\s+)?/#, with: "")
+                .replacing(#/!?\[([^\]]*)\]\([^)]*\)/#) { String($0.1) }
+                .replacing(#/[*`>]+/#, with: "")
+        }
+        return String(lines.prefix(2).joined(separator: " ").prefix(200))
+    }
     package let assignee: Person?
     package let comments: Connection<Comment>?
     package let attachments: Connection<Attachment>?
@@ -69,7 +82,7 @@ package enum Linear {
         query Assigned($cursor: String) {
           viewer {
             assignedIssues(first: 100, after: $cursor, includeArchived: true, orderBy: updatedAt) {
-              nodes { id identifier title archivedAt updatedAt state { name type color } }
+              nodes { id identifier title description url archivedAt updatedAt state { name type color } }
               pageInfo { hasNextPage endCursor }
             }
           }
@@ -84,7 +97,7 @@ package enum Linear {
         let query = """
         query Ticket($id: String!) {
           issue(id: $id) {
-            id identifier title description priorityLabel archivedAt updatedAt
+            id identifier title description url priorityLabel archivedAt updatedAt
             state { name type color } assignee { displayName avatarUrl }
             attachments(first: 50) { nodes { id title url createdAt } }
             comments(first: 100) { nodes { id body createdAt parent { id } user { displayName avatarUrl } } }

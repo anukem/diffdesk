@@ -66,7 +66,7 @@ struct Catalog: View {
                         Text("420 pt").tag(420)
                         Text("720 pt").tag(720)
                     }.labelsHidden().fixedSize()
-                    Button { reset = UUID() } label: { Image(systemName: "arrow.counterclockwise") }
+                    Button { reset = UUID() } label: { Icon("arrow.counterclockwise") }
                         .help("Reset component state")
                 }.padding(20)
                 Divider()

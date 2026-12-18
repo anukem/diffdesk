@@ -71,6 +71,7 @@ package struct Pull: Codable, Identifiable {
         (title + " " + headRefName + " " + (body ?? "")).firstMatch(of: #/\bENG-\d+\b/#).map { String($0.output) }
     }
     package var repo: String { url.components(separatedBy: "/").dropFirst(3).prefix(2).joined(separator: "/") }
+    package var graphiteURL: String { "https://app.graphite.dev/github/pr/\(repo)/\(number)" }
 }
 
 package struct ThreadInfo: Codable, Identifiable, Equatable {

@@ -69,18 +69,18 @@ struct RepositoryViewer: View {
                     Button {
                         reader.clearSymbol()
                         reader.history.removeLast()
-                    } label: { Image(systemName: "chevron.left") }.disabled(reader.history.count < 2)
+                    } label: { Icon("chevron.left") }.disabled(reader.history.count < 2)
                     Button { NSApp.sendAction(#selector(Delegate.openSource), to: NSApp.delegate, from: nil) } label: {
-                        Label(page.path, systemImage: "doc.text").lineLimit(1).truncationMode(.head)
+                        IconLabel(page.path, icon: "doc.text").lineLimit(1).truncationMode(.head)
                     }.help("Open repository file (⌘O)")
                     Spacer()
                     Text(review.source.pull?.headRefName ?? review.source.rightRevision ?? (review.source.staged ? "Index" : "Working tree"))
                         .lineLimit(1).foregroundStyle(.secondary)
                     TextField("Find or :line", text: $search).frame(width: 120)
                         .onSubmit { find() }
-                    Button { find() } label: { Image(systemName: "magnifyingglass") }
-                    Button { reader.close() } label: { Image(systemName: "xmark") }.help("Return to review")
-                }.buttonStyle(.plain).padding(.horizontal, 14).frame(height: 38)
+                    Button { find() } label: { Icon("magnifyingglass") }
+                    Button { reader.close() } label: { Icon("xmark") }.help("Return to review")
+                }.buttonStyle(.hover).padding(.horizontal, 14).frame(height: 38)
                 Divider()
                 GeometryReader { geometry in
                 let panelWidth = max(300, geometry.size.width * 0.47)

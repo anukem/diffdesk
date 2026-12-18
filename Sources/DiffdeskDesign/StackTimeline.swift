@@ -25,8 +25,8 @@ package struct StackTimeline: View {
                     Text(verbatim: "\(index + 1) of \(pulls.count)").foregroundStyle(.secondary)
                 }
                 if let refresh {
-                    Button(action: refresh) { Image(systemName: "arrow.clockwise") }
-                        .buttonStyle(.plain).help("Refresh stack")
+                    Button(action: refresh) { Icon("arrow.clockwise") }
+                        .buttonStyle(.hover).help("Refresh stack")
                 }
             }.padding(.horizontal, 8)
             if let base = pulls.first {
