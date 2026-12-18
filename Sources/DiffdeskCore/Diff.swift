@@ -35,7 +35,74 @@ package struct Hunk: Identifiable {
     package var scope: String { header.components(separatedBy: "@@").last?.trimmingCharacters(in: .whitespaces) ?? "" }
 }
 
+/// A test that a change adds, removes or edits, for summarizing a test file without its code.
+package struct TestCase: Identifiable, Equatable {
+    package enum Status: String { case added, removed, changed }
+    /// The row to jump to: the declaration, or the first changed line when the declaration is outside the diff.
+    package let id: String
+    package let name: String
+    package var status: Status
+
+    private static let quoted = try! NSRegularExpression(pattern: #"\b(?:it|test|scenario)(?:\.\w+)*(?:\([^)]*\))?\s*\(\s*(["'`])(.+?)\1"#)
+    private static let backticked = try! NSRegularExpression(pattern: #"\bfun\s+`([^`]+)`"#)
+    private static let function = try! NSRegularExpression(pattern: #"\b(?:fun|func|def|fn|void)\s+(\w+)\s*[(<]"#)
+    private static let annotation = try! NSRegularExpression(pattern: #"^\s*(?:@(?:\w+\.)*(?:Test|ParameterizedTest|RepeatedTest|TestFactory)\b|#\[(?:\w+::)*test\b)"#)
+
+    /// The test a line declares. `annotated` says the line before marked it as a test, as `@Test` and `#[test]` do.
+    static func name(in line: String, annotated: Bool = false) -> String? {
+        let range = NSRange(line.startIndex..., in: line)
+        func group(_ expression: NSRegularExpression, _ index: Int) -> String? {
+            expression.firstMatch(in: line, range: range).flatMap { Range($0.range(at: index), in: line) }.map { String(line[$0]) }
+        }
+        if let name = group(backticked, 1) ?? group(quoted, 2) { return name.prefix(1).uppercased() + name.dropFirst() }
+        guard let name = group(function, 1) else { return nil }
+        let inline = annotation.firstMatch(in: line, range: range) != nil
+        guard annotated || inline || name.range(of: #"^(test|Test)(_|[A-Z0-9]|$)"#, options: .regularExpression) != nil else { return nil }
+        let words = name.replacing(#/^(test|Test)_?/#, with: "").replacing("_", with: " ")
+            .replacing(#/([a-z0-9])([A-Z])/#) { "\($0.1) \($0.2)" }.lowercased()
+        return words.isEmpty ? name : words.prefix(1).uppercased() + words.dropFirst()
+    }
+
+    static func declaresFunction(_ line: String) -> Bool {
+        function.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)) != nil
+    }
+
+    static func annotates(_ line: String) -> Bool {
+        annotation.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)) != nil
+    }
+}
+
 package struct Change: Identifiable {
+    /// Tests the diff touches, in file order. A test whose declaration is unchanged counts as changed
+    /// when lines inside it are, and a test removed and added again under one name is changed too.
+    package var tests: [TestCase] {
+        var found: [TestCase] = []
+        for hunk in hunks {
+            // Until a declaration appears, changed lines belong to the function the hunk header names.
+            var open = TestCase.name(in: hunk.scope)
+            var annotated = false
+            for row in hunk.rows where row.number > 0 {
+                let text = row.text
+                if let name = TestCase.name(in: text, annotated: annotated) {
+                    open = name
+                    let status: TestCase.Status = row.kind == "addition" ? .added : .removed
+                    if row.kind == "context" {
+                    } else if let i = found.firstIndex(where: { $0.name == name }) {
+                        if found[i].status != status { found[i].status = .changed }
+                    } else {
+                        found.append(TestCase(id: row.id, name: name, status: status))
+                    }
+                } else if TestCase.declaresFunction(text) {
+                    open = nil
+                } else if row.kind != "context", let open, !found.contains(where: { $0.name == open }) {
+                    found.append(TestCase(id: row.id, name: open, status: .changed))
+                }
+                if !text.allSatisfy(\.isWhitespace) { annotated = TestCase.annotates(text) }
+            }
+        }
+        return found
+    }
+
     package let id: String
     package var before, after: String?
     package var binary = false

@@ -43,6 +43,8 @@ struct FileBody: View {
                 Button("Test file hidden · Show changes") { review.folded.remove(file.id) }
                     .buttonStyle(.hover).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(10).background(.background)
             }
+        } else if let tests = review.testCases[file.id], !review.testCode.contains(file.id) {
+            TestSummary(tests: tests) { review.jump(file.id, $0.id) }
         } else if file.hunks.isEmpty {
             Text(file.binary ? "Binary file" : "File metadata changed").foregroundStyle(.secondary).padding()
         } else {
@@ -278,5 +280,30 @@ struct FileBody: View {
             .background(selected ? Color.blue.opacity(0.22) : .clear)
             .background(focused ? Color.yellow.opacity(0.32) : file.status == "added" ? .clear : tint.opacity(review.highlights.words[row.id] == nil ? 0.09 : 0.05))
             .background(.background)
+    }
+}
+
+/// The tests a test file's diff touches, shown in place of its code until you ask for the code.
+private struct TestSummary: View {
+    let tests: [TestCase]
+    let open: (TestCase) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(tests.enumerated()), id: \.element.id) { index, test in
+                Button { open(test) } label: {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(test.status == .added ? "+" : test.status == .removed ? "−" : "~").codeFont(11)
+                            .foregroundStyle(test.status == .added ? Color.green : test.status == .removed ? .red : .orange)
+                            .frame(width: 10)
+                        Text("Test \(index + 1)").foregroundStyle(.secondary)
+                        Text(test.name).fontWeight(.medium).strikethrough(test.status == .removed)
+                            .multilineTextAlignment(.leading)
+                        Spacer(minLength: 0)
+                    }.padding(.horizontal, 12).padding(.vertical, 5).contentShape(Rectangle())
+                }.buttonStyle(.hover(radius: 0))
+                    .help(test.status == .added ? "Added test. Click to show its code" : test.status == .removed ? "Removed test. Click to show its code" : "Changed test. Click to show its code")
+            }
+        }.uiFont(size: 11).padding(.vertical, 4).frame(maxWidth: .infinity, alignment: .leading).background(.background)
     }
 }

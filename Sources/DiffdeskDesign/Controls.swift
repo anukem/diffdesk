@@ -46,11 +46,14 @@ package struct FileHeader: View {
     let file: Change
     @Binding var folded: Bool
     @Binding var reviewed: Bool
+    /// For a test file with a test summary: whether it shows code instead.
+    let code: Binding<Bool>?
 
-    package init(file: Change, folded: Binding<Bool>, reviewed: Binding<Bool>) {
+    package init(file: Change, folded: Binding<Bool>, reviewed: Binding<Bool>, code: Binding<Bool>? = nil) {
         self.file = file
         _folded = folded
         _reviewed = reviewed
+        self.code = code
     }
     package var body: some View {
         HStack(spacing: 10) {
@@ -70,6 +73,21 @@ package struct FileHeader: View {
                 }.contentShape(Rectangle())
             }.buttonStyle(.hover).lineLimit(1).help(file.path)
             Delta(added: file.added, removed: file.removed)
+            if let code {
+                HStack(spacing: 0) {
+                    ForEach([false, true], id: \.self) { value in
+                        let selected = code.wrappedValue == value && !folded
+                        Button(value ? "Code" : "Tests") { code.wrappedValue = value }
+                            .buttonStyle(.plain).fontWeight(selected ? .medium : .regular)
+                            .foregroundStyle(Color.primary.opacity(selected ? 0.92 : 0.6))
+                            .padding(.horizontal, 7).padding(.vertical, 2)
+                            .background(.background.opacity(selected ? 1 : 0), in: RoundedRectangle(cornerRadius: 4))
+                            .shadow(color: .black.opacity(selected ? 0.1 : 0), radius: 1, y: 0.5)
+                            .contentShape(Rectangle())
+                            .accessibilityAddTraits(selected ? .isSelected : [])
+                    }
+                }.padding(1.5).background(.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 5))
+            }
             CompactToggle("Reviewed", isOn: $reviewed)
         }.uiFont(size: 11).padding(.horizontal, 12).frame(minHeight: 26)
             .background(.primary.opacity(0.018)).background(.background)

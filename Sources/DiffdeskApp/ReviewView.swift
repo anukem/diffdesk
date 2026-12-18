@@ -365,7 +365,11 @@ struct ReviewView: View {
                             } header: {
                                 FileHeader(file: file, folded: Binding(get: { review.folded.contains(file.id) }, set: {
                                     if $0 { review.folded.insert(file.id) } else { review.folded.remove(file.id) }
-                                }), reviewed: Binding(get: { review.viewed.contains(file.id) }, set: { _ in review.mark(file) }))
+                                }), reviewed: Binding(get: { review.viewed.contains(file.id) }, set: { _ in review.mark(file) }),
+                                           code: review.testCases[file.id] == nil ? nil : Binding(get: { review.testCode.contains(file.id) }, set: {
+                                    if $0 { review.testCode.insert(file.id) } else { review.testCode.remove(file.id) }
+                                    review.folded.remove(file.id)
+                                }))
                                     .id(file.id)
                                     .onGeometryChange(for: Bool.self) { abs($0.frame(in: .scrollView).minY) < 1 } action: { pinned in
                                         // Guarded: observable writes invalidate even when the value is unchanged,

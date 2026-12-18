@@ -62,6 +62,11 @@ reviewed commit), not an LSP. Results can include unrelated names or miss
 overloads. Word highlights compare adjacent edits; move links match unique
 unchanged lines within a file.
 
+A test file opens as a list of the tests its diff adds (`+`), removes (`−`) or
+changes (`~`). Use Tests and Code in the file header to switch to the diff, or
+click a test to jump to its code. Test names come from the declarations in the
+diff, so a test file with no recognizable tests stays collapsed.
+
 Between changes, the bar of unchanged lines shows 5, 10 or 20 more lines at a time, above or
 below the neighboring change. Click the line count to show them all.
 

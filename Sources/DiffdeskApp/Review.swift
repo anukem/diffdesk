@@ -43,6 +43,9 @@ final class Review {
     var receipts = 0
     var viewed: Set<String> = []
     var folded: Set<String> = []
+    /// Tests each test file's diff touches, and the test files showing code instead of that summary.
+    var testCases: [String: [TestCase]] = [:]
+    var testCode: Set<String> = []
     /// Unchanged lines shown in a gap: `top` continues the hunk above, `bottom` leads into the hunk below.
     struct Context {
         var top: [Row] = [], bottom: [Row] = []
@@ -127,7 +130,10 @@ final class Review {
             }
         }.joined(separator: "\n")
         viewed = Set(files.filter { marks.contains($0, source: source) }.map(\.id))
-        folded = viewed.union(files.filter { $0.isTest || $0.added + $0.removed > 2000 }.map(\.id))
+        testCases = Dictionary(uniqueKeysWithValues: files.filter(\.isTest).map { ($0.id, $0.tests) }).filter { !$0.value.isEmpty }
+        testCode = []
+        // A test file with no recognizable tests has no summary to show, so it stays hidden as before.
+        folded = viewed.union(files.filter { $0.isTest && testCases[$0.id] == nil || $0.added + $0.removed > 2000 }.map(\.id))
         expanded.removeAll()
         edit = nil
         rangeStart = nil
@@ -158,6 +164,7 @@ final class Review {
         reader.close()
         overview = false
         folded.remove(file)
+        if row != nil { testCode.insert(file) }
         activeFile = file
         target = row ?? file
     }

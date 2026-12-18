@@ -14,6 +14,7 @@ enum DiffTests {
         try testSession()
         try testGit()
         try testAliases()
+        testCases()
         try testDependencies()
         testHighlights()
         testThreadPreviewExtraction()
@@ -262,6 +263,59 @@ enum DiffTests {
         precondition(found[2].references == ["changed"] && found[2].reason == "uses changed" && found[2].line == 2)
         precondition(found[3].references == ["changed"])
         print("Passed direct and indirect dependency, ambiguity, local and test-ordering checks")
+    }
+
+    static func testCases() {
+        let patch = """
+            diff --git a/src/test/OrderTest.kt b/src/test/OrderTest.kt
+            --- a/src/test/OrderTest.kt
+            +++ b/src/test/OrderTest.kt
+            @@ -10,6 +10,7 @@ class OrderTest {
+                 @Test
+                 fun `keeps the fill price`() {
+                     val order = order()
+            +        order.fill()
+                     check(order)
+                 }
+             
+            @@ -30,9 +31,18 @@ class OrderTest {
+            +    @Test
+            +    fun `rejects an empty order`() {
+            +        reject()
+            +    }
+            +
+            +    @Test
+            +    fun cancelsOpenOrders() {
+            +    }
+            +
+            -    @Test
+            -    fun testOldBehaviour() {
+            -    }
+                 private fun order() = Order()
+            -    private val unused = 1
+            @@ -80,3 +90,3 @@ fun `rounds half up`() {
+                     val a = 1
+            -        val b = 2
+            +        val b = 3
+            diff --git a/web/money.test.ts b/web/money.test.ts
+            --- a/web/money.test.ts
+            +++ b/web/money.test.ts
+            @@ -1,3 +1,4 @@
+             describe("money", () => {
+            -  it("adds cents", () => {});
+            +  it("adds cents", async () => {});
+            +  test.each(cases)('formats %s', () => {});
+             });
+            """
+        let files = Change.parse(patch)
+        let kotlin = files[0].tests
+        precondition(kotlin.map(\.name) == ["Keeps the fill price", "Rejects an empty order", "Cancels open orders", "Old behaviour", "Rounds half up"])
+        precondition(kotlin.map(\.status) == [.changed, .added, .added, .removed, .changed])
+        let jump = files[0].hunks[0].rows.first { $0.kind == "addition" }?.id
+        precondition(kotlin[0].id == jump)
+        let web = files[1].tests
+        precondition(web.map(\.name) == ["Adds cents", "Formats %s"] && web.map(\.status) == [.changed, .added])
+        print("Passed test case summary checks")
     }
 
     static func testAliases() throws {
