@@ -72,3 +72,6 @@ Launch the app through its CLI from a Git checkout, for example
 - GitHub writes go through `GitHubAction` in `Sources/DiffdeskApp/GitHub.swift`. Test them against a
   fake `gh` on `PATH`. Do not post to a real pull request to test.
 - Text sizes scale with the workspace zoom. Use `uiFont` and `codeFont`, not fixed system fonts.
+
+- Commits are authored as `anukem <14210022+anukem@users.noreply.github.com>` with no
+  AI-generated-by or co-author trailers.
