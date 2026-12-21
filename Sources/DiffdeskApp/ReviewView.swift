@@ -137,7 +137,7 @@ struct ReviewView: View {
                 }
             }
         } label: {
-            Icon("ellipsis").frame(width: 14, height: 14)
+            Icon("ellipsis").frame(width: 22, height: 22).contentShape(Rectangle())
         }
         .menuStyle(.borderlessButton).menuIndicator(.hidden)
         .fixedSize()
@@ -308,7 +308,10 @@ struct ReviewView: View {
                     Divider()
                     Button("Syntax themes…") { themesOpen = true }
                     Toggle("Dark mode", isOn: $night)
-                } label: { Icon("ellipsis") }.buttonStyle(.plain).menuIndicator(.hidden).fixedSize().hoverHighlight()
+                // A menu responds only inside its label, so the label is padded out to the highlight
+                // and the padding is taken back to keep the toolbar's spacing.
+                } label: { Icon("ellipsis").padding(6).contentShape(Rectangle()) }
+                    .buttonStyle(.plain).menuIndicator(.hidden).fixedSize().padding(-6).hoverHighlight()
                     .popover(isPresented: $themesOpen, arrowEdge: .bottom) { ThemePicker() }
         }.buttonStyle(.hover).controlSize(.small).uiFont(size: 11)
     }

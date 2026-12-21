@@ -127,7 +127,10 @@ package struct HoverButtonStyle: ButtonStyle {
     var strength = 1.0
 
     package func makeBody(configuration: Configuration) -> some View {
-        configuration.label.modifier(HoverHighlight(radius: radius, inset: inset, tint: tint, strength: strength,
+        // The highlight reaches past the label, so the click target does too. Without this, a small icon
+        // lights up a pill that mostly does not respond.
+        configuration.label.contentShape(Rectangle().inset(by: -inset))
+            .modifier(HoverHighlight(radius: radius, inset: inset, tint: tint, strength: strength,
                                                     pressed: configuration.isPressed, dimsDisabled: true))
     }
 }
