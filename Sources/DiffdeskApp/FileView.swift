@@ -50,18 +50,17 @@ struct FileBody: View {
         } else {
             ForEach(Array(file.hunks.enumerated()), id: \.element.id) { i, hunk in
                 let from = i == 0 ? 1 : file.hunks[i-1].start + file.hunks[i-1].count
-                if from < hunk.start {
-                    gap(hunk.id, from, hunk.start)
-                }
                 // The label repeats the function definition, so expansion can make it redundant.
                 let shown = review.expanded[hunk.id].map { context in
                     (context.top + context.bottom).contains {
                         $0.text.trimmingCharacters(in: .whitespaces).hasPrefix(hunk.scope.trimmingCharacters(in: .whitespaces))
                     }
                 } ?? false
-                if !hunk.scope.isEmpty && !shown {
-                    Text(hunk.scope).codeFont(10).foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 54).padding(.vertical, 2).background(.background)
+                let scope = hunk.scope.isEmpty || shown ? nil : hunk.scope
+                if from < hunk.start {
+                    gap(hunk.id, from, hunk.start, scope: scope)
+                } else if let scope {
+                    scopeLabel(scope)
                 }
                 ForEach(hunk.rows) { row in
                     if !row.raw.isEmpty {
@@ -104,7 +103,13 @@ struct FileBody: View {
             }
         }
     }
-    @ViewBuilder func gap(_ key: String, _ from: Int, _ until: Int?) -> some View {
+    private func scopeLabel(_ scope: String) -> some View {
+        Text(scope).codeFont(10).foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 54).padding(.vertical, 2).background(.background)
+    }
+    /// `scope` names the function around the lines below the bar. It sits above the lines expanded
+    /// toward the next change, because those lines are inside that function too.
+    @ViewBuilder func gap(_ key: String, _ from: Int, _ until: Int?, scope: String? = nil) -> some View {
         let context = review.expanded[key]
         // Unknown until the file is read, when the gap runs to the end of the file.
         let hidden = context?.hidden ?? until.map { $0 - from }
@@ -133,6 +138,7 @@ struct FileBody: View {
         }.uiFont(size: 10).frame(maxWidth: .infinity).padding(.vertical, 2)
             .buttonStyle(.hover(radius: 4)).disabled(review.source.repoRoot == nil || file.after == nil)
             .foregroundStyle(.secondary).background(.background)
+        if let scope { scopeLabel(scope) }
         if let rows = context?.bottom { ForEach(rows) { row in line(row, nil) } }
     }
     /// Buttons that show 5, 10 or 20 more lines: below the hunk above, or above the hunk below.
