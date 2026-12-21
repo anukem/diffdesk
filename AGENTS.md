@@ -16,7 +16,7 @@ clone's root.
    access, because the package has no dependencies. It writes `.build/Diffdesk.app` and signs
    it ad hoc.
 3. Check the build: `.build/Diffdesk.app/Contents/MacOS/diffdesk --help` prints the usage line.
-   Optionally run `make test`, which prints eight `Passed` lines.
+   Optionally run `make test`, which prints a `Passed` line for each group of checks and no error.
 4. Put the command on `PATH` with a symlink. Do not copy or move the `diffdesk` binary, because
    it starts the `DiffdeskApp` binary next to it.
 
