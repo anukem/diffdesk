@@ -185,6 +185,8 @@ notes publish both endpoints. Resolved
 threads start collapsed. Thread history loads up to 100 comments per thread.
 The + beside Reviewers in the Info panel requests a review from a person or a
 team you find by name.
+The review menu and Quick Actions can close a PR without merging, or reopen a
+closed one, after a confirmation.
 
 When commits are pushed to a PR you have open, a New commits button appears in
 the toolbar. It reloads the diff at the newest commit and keeps your drafts on

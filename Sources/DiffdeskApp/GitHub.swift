@@ -22,6 +22,8 @@ enum GitHubAction: Identifiable {
     case review(String, Draft), resolve(String, Bool), reply(String, String), merge(Bool), comment(Note), delete(String), react(String, String, Bool)
     /// A login, or `org/team`.
     case requestReview(String)
+    /// Closes the pull request without merging, or reopens a closed one.
+    case close(reopen: Bool)
     var id: String {
         switch self {
         case .review(let event, let draft):
@@ -30,6 +32,7 @@ enum GitHubAction: Identifiable {
             return "\(verb) with \(count) inline \(count == 1 ? "comment" : "comments")"
         case .resolve(_, let resolved): return resolved ? "Reopen thread" : "Resolve thread"
         case .requestReview(let who): return "Request review from \(who.components(separatedBy: "/").last ?? who)"
+        case .close(let reopen): return reopen ? "Reopen pull request" : "Close pull request without merging"
         case .reply: return "Post reply"
         case .comment: return "Post comment"
         case .delete: return "Delete comment"
@@ -47,6 +50,10 @@ enum GitHubAction: Identifiable {
         // A request is about the pull request, not a commit, so new commits do not block it.
         if case .requestReview(let who) = self {
             _ = try command("gh", ["pr","edit",pull.url,"--add-reviewer",who], root: root)
+            return
+        }
+        if case .close(let reopen) = self {
+            _ = try command("gh", ["pr", reopen ? "reopen" : "close", pull.url], root: root)
             return
         }
         if case .react(let id, let content, let remove) = self {
@@ -76,7 +83,7 @@ enum GitHubAction: Identifiable {
             payload["commit_id"] = sha
             _ = try command("gh", ["api","repos/\(pull.repo)/pulls/\(pull.number)/comments","--input","-"], root: root,
                             input: JSONSerialization.data(withJSONObject: payload))
-        case .delete, .react, .requestReview: break
+        case .delete, .react, .requestReview, .close: break
         case .merge(let auto):
             _ = try command("gh", ["pr","merge",pull.url,"--squash","--match-head-commit",sha] + (auto ? ["--auto"] : []), root: root)
         }
@@ -168,7 +175,7 @@ extension Review {
                 // A reaction shows on the comment itself, so it needs no receipt.
                 if case .react = action {} else { receipt = "\(action.id) succeeded" }
                 switch action {
-                case .merge, .review: await refreshPull()
+                case .merge, .review, .close: await refreshPull()
                 default: break
                 }
                 await reloadReviewers()

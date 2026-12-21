@@ -74,8 +74,12 @@ struct ReviewView: View {
         .alert(item: $review.pending) { action in
             let summary: String
             if case .review(_, let draft) = action { summary = draft.summary } else { summary = "" }
+            var closing = false
+            if case .close(reopen: false) = action { closing = true }
             return Alert(title: Text("\(action.id)?"), message: Text([review.source.pull?.url ?? "", summary].filter { !$0.isEmpty }.joined(separator: "\n\n")),
-                  primaryButton: .default(Text("Confirm")) { review.perform(action) }, secondaryButton: .cancel())
+                  primaryButton: closing ? .destructive(Text("Close pull request")) { review.perform(action) }
+                      : .default(Text("Confirm")) { review.perform(action) },
+                  secondaryButton: .cancel())
         }
         .alert("Diffdesk", isPresented: Binding(get: { review.error != nil }, set: { if !$0 { review.error = nil } })) {
             Button("OK") { review.error = nil }
@@ -126,6 +130,15 @@ struct ReviewView: View {
                     .help(ownPull ? "You can't approve your own pull request" : "")
                 Divider()
                 mergeOptions
+                Divider()
+                Button(role: .destructive) { review.pending = .close(reopen: false) } label: {
+                    Label("Close pull request…", systemImage: "xmark.circle")
+                }
+            } else if review.source.pull?.state == "CLOSED" {
+                Divider()
+                Button { review.pending = .close(reopen: true) } label: {
+                    Label("Reopen pull request…", systemImage: "arrow.uturn.backward.circle")
+                }
             }
         } label: {
             Icon("ellipsis").frame(width: 14, height: 14)
