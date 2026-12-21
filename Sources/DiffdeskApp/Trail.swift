@@ -16,6 +16,11 @@ final class Trail {
         guard let selected, let file = (files + tests).first(where: { $0.id == selected.path }) else { return [] }
         return file.lines.filter { abs($0.line - selected.line) <= 2 }
     }
+    /// The matches as text for a question to Claude, capped so a common name stays a small part of the prompt.
+    var summary: String {
+        occurrences.prefix(150).map { "\($0.line.path):\($0.line.line): \($0.line.text.trimmingCharacters(in: .whitespaces))" }
+            .reduce(into: [String]()) { if $0.last != $1 { $0.append($1) } }.joined(separator: "\n")
+    }
     var folded: Set<String> = []
     var showTests = false
     var fullWidth = false

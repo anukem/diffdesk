@@ -16,6 +16,7 @@ enum DiffTests {
         try testAliases()
         testCases()
         testReadingOrder()
+        testClaudeStream()
         testPairs()
         try testDependencies()
         testHighlights()
@@ -369,6 +370,20 @@ enum DiffTests {
         precondition(pairs == ["keep|keep", "old one|new one", "old two|·", "old three|·", "middle|middle",
                                "·|added", "gone|back", "·|extra", "end|end"], "\(pairs)")
         print("Passed side-by-side pairing checks")
+    }
+
+    static func testClaudeStream() {
+        func event(_ json: String) -> ClaudeStream.Event? { ClaudeStream.event(Data(json.utf8)) }
+        let piece = event(#"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Hello, \"you\""}}}"#)
+        precondition(piece == .text("Hello, \"you\""))
+        precondition(event(#"{"type":"stream_event","event":{"type":"message_start","message":{}}}"#) == nil)
+        precondition(event(#"{"type":"system","subtype":"init","tools":[]}"#) == nil)
+        precondition(event(#"{"type":"assistant","message":{"content":[{"type":"text","text":"Hello"}]}}"#) == nil)
+        precondition(event(#"{"type":"result","subtype":"success","is_error":false,"result":"Hello"}"#) == .done("Hello"))
+        precondition(event(#"{"type":"result","subtype":"error","is_error":true,"result":"Not logged in"}"#) == .failed("Not logged in"))
+        precondition(event(#"{"type":"result","subtype":"error_max_turns","is_error":true}"#) == .failed("error_max_turns"))
+        precondition(event("Invalid API key") == nil)
+        print("Passed Claude stream parsing checks")
     }
 
     static func testAliases() throws {
