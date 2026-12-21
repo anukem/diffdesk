@@ -78,8 +78,8 @@ diff, so a test file with no recognizable tests stays collapsed.
 Between changes, the bar of unchanged lines shows 5, 10 or 20 more lines at a time, above or
 below the neighboring change. Click the line count to show them all.
 
-Hover a line number to show its + handle. Click it to comment on that line,
-or drag across line numbers within a hunk to comment on a range. You can also
+Hover a line number to show its + handle. Click it, or drag across line numbers
+within a hunk, then choose Comment or Add to Chat. You can also
 Shift-click the first line and click the last. In a PR, Comment posts the
 comment to GitHub right away (Cmd-Return) and Add to review keeps it as a draft for your
 review. Local reviews save comments as notes.
@@ -188,7 +188,8 @@ the toolbar. It reloads the diff at the newest commit and keeps your drafts on
 their lines; a draft whose line changed moves into the review summary. Commit filters are read-only. Edit
 before annotating: local notes do not follow edits.
 
-Drag across line numbers within a hunk and choose Add to Chat or Comment.
+Click a line number, or drag across several within a hunk, and choose Add to
+Chat or Comment.
 Option-click or Option-drag attaches lines directly. Expand a selection to
 preview it or remove it with the x before sending.
 

@@ -259,7 +259,8 @@ struct FileBody: View {
                     let rows = frames.rows(to: value.location.y, in: hunk, from: row, split: sideBySide)
                     if NSEvent.modifierFlags.contains(.option) || review.commit != nil {
                         attach(rows)
-                    } else if rows.count == 1 {
+                    } else if rows.count == 1, NSEvent.modifierFlags.contains(.shift) || review.rangeStart != nil {
+                        // Shift-click marks or closes a range, which only a comment uses.
                         comment(row, in: hunk, end: row)
                     } else {
                         pendingRows = rows
@@ -283,7 +284,7 @@ struct FileBody: View {
                 .accessibilityAction {
                     if review.commit == nil { comment(row, in: hunk, end: row) } else { attach([row]) }
                 }
-                .help(review.commit == nil ? "Click to comment. Drag to select lines, or Option-drag to add to Chat." : "Click or drag to add to Chat.")
+                .help(review.commit == nil ? "Click or drag to comment or add to Chat. Option-click adds to Chat directly." : "Click or drag to add to Chat.")
         } else { number }
     }
 
