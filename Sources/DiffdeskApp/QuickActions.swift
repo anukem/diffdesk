@@ -94,13 +94,13 @@ struct QuickActions: View {
                 space.reload(review)
             })
             if pull.state == "OPEN", !review.posting {
-                actions.append(Item("Close pull request", "xmark.circle", "Without merging · #\(pull.number)") { review.pending = .close(reopen: false) })
+                actions.append(Item("Close pull request", "xmark.circle", "Without merging · #\(pull.number)") { review.perform(.close(reopen: false)) })
             } else if pull.state == "CLOSED", !review.posting {
-                actions.append(Item("Reopen pull request", "arrow.uturn.backward.circle", "#\(pull.number)") { review.pending = .close(reopen: true) })
+                actions.append(Item("Reopen pull request", "arrow.uturn.backward.circle", "#\(pull.number)") { review.perform(.close(reopen: true)) })
             }
             if pull.state == "OPEN", review.commit == nil, !review.posting, !review.published {
                 actions.append(Item("Approve PR", "checkmark.circle", "#\(pull.number)") {
-                    review.pending = .review("APPROVE", review.draft)
+                    review.perform(.review("APPROVE", review.draft))
                 })
             }
             actions.append(Item("Copy branch name", "arrow.triangle.branch", pull.headRefName) {

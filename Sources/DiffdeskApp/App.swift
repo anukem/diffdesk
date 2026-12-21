@@ -24,7 +24,7 @@ final class Delegate: NSObject, NSApplicationDelegate {
     @objc private func goToFile() { showPalette(.files) }
     @objc func openSource() { showPalette(.repository) }
     private func showPalette(_ mode: PaletteMode) {
-        guard let workspace, window?.attachedSheet == nil, workspace.current.pending == nil else { return }
+        guard let workspace, window?.attachedSheet == nil else { return }
         workspace.palette = workspace.palette == mode ? nil : mode
     }
     @objc private func zoomIn() { workspace?.zoom(by: 1) }

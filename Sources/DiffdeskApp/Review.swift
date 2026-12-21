@@ -26,7 +26,6 @@ final class Review {
     var fetchingThreads = false
     var refreshAfterFetch = false
     var expandedThreads: Set<String> = []
-    var pending: GitHubAction?
     /// The pull request's newest commit on GitHub, as of the last status refresh.
     var latestHead: String?
     /// Whether commits were pushed after the diff on screen. Posting fails until it is refreshed.

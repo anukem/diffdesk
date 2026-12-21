@@ -180,13 +180,13 @@ Overview shows the description, discussion and commits above the diff.
 Choose Review to write a summary, publish or export. Comments and replies
 post immediately. Use the trash icon on your own comment to delete it.
 Click a reaction to toggle yours, or the face icon to add one.
-Deleting, resolving, reviewing and merging ask for confirmation. New range
+Every action runs as soon as you choose it, with no confirmation prompt. New range
 notes publish both endpoints. Resolved
 threads start collapsed. Thread history loads up to 100 comments per thread.
 The + beside Reviewers in the Info panel requests a review from a person or a
 team you find by name.
 The review menu and Quick Actions can close a PR without merging, or reopen a
-closed one, after a confirmation.
+closed one.
 
 When commits are pushed to a PR you have open, a New commits button appears in
 the toolbar. It reloads the diff at the newest commit and keeps your drafts on

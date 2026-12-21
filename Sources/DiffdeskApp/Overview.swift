@@ -162,9 +162,9 @@ struct Overview<DiscussionContent: View>: View {
                 Button("Close") { review.writingReview = false }
                 if pull?.state == "OPEN" {
                     Menu("Publish on GitHub") {
-                        Button("Comment") { review.pending = .review("COMMENT", review.draft) }
-                        Button("Approve") { review.pending = .review("APPROVE", review.draft) }
-                        Button("Request changes") { review.pending = .review("REQUEST_CHANGES", review.draft) }
+                        Button("Comment") { review.perform(.review("COMMENT", review.draft)) }
+                        Button("Approve") { review.perform(.review("APPROVE", review.draft)) }
+                        Button("Request changes") { review.perform(.review("REQUEST_CHANGES", review.draft)) }
                     }.fixedSize().disabled(review.published)
                 }
             }.controlSize(.small).disabled(review.posting)

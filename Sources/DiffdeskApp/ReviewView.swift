@@ -71,16 +71,6 @@ struct ReviewView: View {
             if !Task.isCancelled { toast = nil }
         }
         .task(id: review.source.pull?.url) { await review.reloadThreads(force: false) }
-        .alert(item: $review.pending) { action in
-            let summary: String
-            if case .review(_, let draft) = action { summary = draft.summary } else { summary = "" }
-            var closing = false
-            if case .close(reopen: false) = action { closing = true }
-            return Alert(title: Text("\(action.id)?"), message: Text([review.source.pull?.url ?? "", summary].filter { !$0.isEmpty }.joined(separator: "\n\n")),
-                  primaryButton: closing ? .destructive(Text("Close pull request")) { review.perform(action) }
-                      : .default(Text("Confirm")) { review.perform(action) },
-                  secondaryButton: .cancel())
-        }
         .alert("Diffdesk", isPresented: Binding(get: { review.error != nil }, set: { if !$0 { review.error = nil } })) {
             Button("OK") { review.error = nil }
         } message: { Text(review.error ?? "") }
@@ -124,20 +114,20 @@ struct ReviewView: View {
                 Label("Write review…", systemImage: "square.and.pencil")
             }
             if review.source.pull?.state == "OPEN" {
-                Button { review.pending = .review("APPROVE", review.draft) } label: {
-                    Label("Approve…", systemImage: "checkmark")
+                Button { review.perform(.review("APPROVE", review.draft)) } label: {
+                    Label("Approve", systemImage: "checkmark")
                 }.disabled(review.published || ownPull)
                     .help(ownPull ? "You can't approve your own pull request" : "")
                 Divider()
                 mergeOptions
                 Divider()
-                Button(role: .destructive) { review.pending = .close(reopen: false) } label: {
-                    Label("Close pull request…", systemImage: "xmark.circle")
+                Button(role: .destructive) { review.perform(.close(reopen: false)) } label: {
+                    Label("Close pull request", systemImage: "xmark.circle")
                 }
             } else if review.source.pull?.state == "CLOSED" {
                 Divider()
-                Button { review.pending = .close(reopen: true) } label: {
-                    Label("Reopen pull request…", systemImage: "arrow.uturn.backward.circle")
+                Button { review.perform(.close(reopen: true)) } label: {
+                    Label("Reopen pull request", systemImage: "arrow.uturn.backward.circle")
                 }
             }
         } label: {
@@ -178,12 +168,12 @@ struct ReviewView: View {
 
     private var mergeOptions: some View {
         Group {
-            Button { review.pending = .merge(true) } label: {
-                Label("Enable auto-merge…", systemImage: "bolt")
+            Button { review.perform(.merge(true)) } label: {
+                Label("Enable auto-merge", systemImage: "bolt")
             }.disabled(review.source.pull?.isDraft ?? false)
                 .help(review.source.pull?.isDraft == true ? "Draft pull requests can't use auto-merge" : "")
-            Button { review.pending = .merge(false) } label: {
-                Label("Squash and merge…", systemImage: "arrow.triangle.merge")
+            Button { review.perform(.merge(false)) } label: {
+                Label("Squash and merge", systemImage: "arrow.triangle.merge")
             }.disabled(mergeBlockReason != nil).help(mergeBlockReason ?? "")
         }
     }

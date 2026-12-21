@@ -13,7 +13,7 @@ extension Discussion {
         self.init(thread: thread, inline: inline, posting: review.posting, expanded: expanded,
                   send: { review.perform(.reply(thread.id, $0)) },
                   resolve: { review.perform(.resolve(thread.id, thread.isResolved)) },
-                  delete: { review.pending = .delete($0) },
+                  delete: { review.perform(.delete($0)) },
                   react: { review.perform(.react($0, $1, $2)) }, jump: jump)
     }
 }
