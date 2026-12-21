@@ -236,7 +236,11 @@ struct Overview<DiscussionContent: View>: View {
                 .frame(minHeight: 36)
                 .overlay(alignment: .bottom) { if selected { Rectangle().frame(height: 1.5) } }
                 .contentShape(Rectangle())
-        }.buttonStyle(.hover(radius: 6)).accessibilityAddTraits(selected ? .isSelected : [])
+        }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+            // The underline already shows which tab is selected, so hovering only changes the pointer.
+            .onHover { inside in
+                if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
+            }
     }
 
     private var commits: some View {
