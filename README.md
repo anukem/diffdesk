@@ -62,6 +62,10 @@ reviewed commit), not an LSP. Results can include unrelated names or miss
 overloads. Word highlights compare adjacent edits; move links match unique
 unchanged lines within a file.
 
+Files appear in reading order, not path order: a file comes after the changed
+files it uses, and test files come last. The order is worked out from names in
+the diff, so files that do not mention each other keep Git's order.
+
 A test file opens as a list of the tests its diff adds (`+`), removes (`−`) or
 changes (`~`). Use Tests and Code in the file header to switch to the diff, or
 click a test to jump to its code. Test names come from the declarations in the

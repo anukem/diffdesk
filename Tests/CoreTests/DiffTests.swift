@@ -15,6 +15,7 @@ enum DiffTests {
         try testGit()
         try testAliases()
         testCases()
+        testReadingOrder()
         try testDependencies()
         testHighlights()
         testThreadPreviewExtraction()
@@ -316,6 +317,33 @@ enum DiffTests {
         let web = files[1].tests
         precondition(web.map(\.name) == ["Adds cents", "Formats %s"] && web.map(\.status) == [.changed, .added])
         print("Passed test case summary checks")
+    }
+
+    static func testReadingOrder() {
+        func file(_ path: String, _ lines: [String]) -> String {
+            "diff --git a/\(path) b/\(path)\n--- a/\(path)\n+++ b/\(path)\n@@ -1,0 +1,\(lines.count) @@\n" + lines.map { "+" + $0 }.joined(separator: "\n") + "\n"
+        }
+        let patch = [
+            file("app/Screen.kt", ["class Screen(val check: OrderCheck) {", "    fun show() = check.run()", "}"]),
+            file("app/checks/OrderCheck.kt", ["class OrderCheck {", "    fun run() = Violation(Kind.UNFILLED_ORDER, limit())", "}"]),
+            file("app/checks/OrderCheckTest.kt", ["class OrderCheckTest {", "    fun testRun() = OrderCheck().run()", "}"]),
+            file("app/checks/limits.kt", ["fun limit() = 3"]),
+            file("docs/notes.md", ["OrderCheck and Screen"]),
+            file("proto/model.proto", ["message Violation {}", "enum Kind {", "  UNFILLED_ORDER = 1;", "}"]),
+            file("test/ScreenTest.kt", ["class ScreenTest {", "    fun testShow() = Screen(OrderCheck()).show()", "}"]),
+            file("web/kind.ts", ["export const Violation = 1;"]),
+            file("web/view.tsx", ["const shown = Violation;"]),
+            file("zz/LimitsTest.kt", ["class LimitsTest {", "    fun testLimit() = limit()", "}"]),
+        ].joined()
+        let order = Source.readingOrder(Change.parse(patch)).map(\.name)
+        precondition(order == [
+            "limits.kt", "notes.md", "model.proto", "OrderCheck.kt", "Screen.kt", "kind.ts", "view.tsx",
+            "LimitsTest.kt", "OrderCheckTest.kt", "ScreenTest.kt",
+        ], "\(order)")
+        let loop = [file("A.kt", ["class A(val b: B)"]), file("B.kt", ["class B(val a: A)"]), file("C.kt", ["class C(val a: A)"])].joined()
+        let cycle = Source.readingOrder(Change.parse(loop)).map(\.name)
+        precondition(cycle == ["A.kt", "B.kt", "C.kt"], "\(cycle)")
+        print("Passed reading order checks")
     }
 
     static func testAliases() throws {

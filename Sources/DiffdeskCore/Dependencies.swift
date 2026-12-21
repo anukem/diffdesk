@@ -112,6 +112,75 @@ extension Source {
         return nil
     }
 
+    private static let constant = try! NSRegularExpression(pattern: #"^\s*([A-Z][A-Z0-9_]{2,})\s*(?:=|,|\(|;|$)"#)
+
+    /// Names a changed file offers to the other files in the change: its types, functions, top-level
+    /// constants and enum values that the diff shows, plus the name the file itself goes by.
+    private static func offered(by file: Change) -> Set<String> {
+        var names: Set<String> = []
+        let stem = file.name.prefix { $0 != "." }
+        if stem.count > 2 {
+            let words = stem.split { $0 == "-" || $0 == "_" }
+            let pascal = words.map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined()
+            names.formUnion(words.count > 1 ? [pascal, pascal.prefix(1).lowercased() + pascal.dropFirst()] : [String(stem)])
+        }
+        for hunk in file.hunks {
+            names.formUnion(captures(declaration, 1, in: hunk.scope))
+            for row in hunk.rows where row.kind == "addition" || row.kind == "context" {
+                let text = row.text
+                names.formUnion(captures(declaration, 1, in: text))
+                if row.kind == "addition" { names.formUnion(captures(constant, 1, in: text)) }
+                if let match = property.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+                   match.range(at: 1).length == 0, let range = Range(match.range(at: 2), in: text) {
+                    names.insert(String(text[range]))
+                }
+            }
+        }
+        return names.subtracting(ignored)
+    }
+
+    /// Puts a change in reading order: a file comes after the changed files it uses, and tests come last,
+    /// in the order of the code they exercise. Files that say nothing about each other keep the order
+    /// Git gave them. It reads only the diff, so it misses a use of something the diff does not show.
+    package static func readingOrder(_ files: [Change]) -> [Change] {
+        let offers = files.map(offered)
+        var owners: [String: [Int]] = [:]
+        for (i, names) in offers.enumerated() { for name in names { owners[name, default: []].append(i) } }
+        let languages = files.map { file -> [String] in
+            let ext = (file.path as NSString).pathExtension
+            return families.first { $0.contains(ext) } ?? [ext]
+        }
+        // needs[i] holds the files i uses.
+        var needs = files.map { _ in Set<Int>() }
+        for (i, file) in files.enumerated() where !file.binary {
+            var used: Set<String> = []
+            for hunk in file.hunks { for row in hunk.rows where row.kind == "addition" { used.formUnion(names(in: row.text)) } }
+            for name in used.subtracting(offers[i]) {
+                // A name several files declare says little about which one is meant.
+                guard let found = owners[name], found.count <= 3 else { continue }
+                for owner in found where owner != i && (languages[owner] == ["proto"] || languages[owner] == languages[i]) {
+                    needs[i].insert(owner)
+                }
+            }
+        }
+        var position: [Int: Int] = [:]
+        /// Takes a file once the files it needs are placed. In a cycle, the file needing the fewest goes first.
+        func place(_ group: [Int], rank: (Int) -> Int) {
+            var left = group
+            while !left.isEmpty {
+                let pending = { (i: Int) in needs[i].filter { left.contains($0) && $0 != i }.count }
+                let next = left.min { (pending($0), rank($0), $0) < (pending($1), rank($1), $1) }!
+                position[next] = position.count
+                left.removeAll { $0 == next }
+            }
+        }
+        let tests = files.indices.filter { files[$0].isTest }
+        place(files.indices.filter { !files[$0].isTest }) { _ in 0 }
+        let code = position
+        place(tests) { test in needs[test].compactMap { code[$0] }.max() ?? Int.max }
+        return files.indices.sorted { position[$0]! < position[$1]! }.map { files[$0] }
+    }
+
     /// Traces dependencies with `git grep`, so it matches names, not resolved symbols.
     /// Depth 1 is what the changed lines use and what uses them. Each further level repeats
     /// that from the declarations found. Names declared in more than three files are skipped.

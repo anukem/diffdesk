@@ -119,7 +119,7 @@ final class Review {
     }
     func display(_ patch: String) throws {
         let marks = try Reviews.load()
-        files = Change.parse(patch)
+        files = Source.readingOrder(Change.parse(patch))
         highlights = Highlights(files)
         trail = Trail()
         reader = FileReader()
