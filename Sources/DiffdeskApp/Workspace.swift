@@ -74,8 +74,13 @@ final class Workspace {
             requests = requests.reviewing(url)
             cache?.save(requests, as: "To review")
         }
-        tab.acted = { [weak self] in
+        tab.acted = { [weak self, weak tab] in
             guard let self else { return }
+            // The whole repository's list takes a while, so the pull request just acted on shows its
+            // new state at once from its own refreshed details.
+            if let fresh = tab?.source.pull, let index = candidates.firstIndex(where: { $0.url == fresh.url }) {
+                candidates[index] = fresh
+            }
             Task { await self.loadStack(force: true) }
         }
     }
@@ -153,7 +158,28 @@ final class Workspace {
             }
         }
     }
+    /// Rereads the pull requests in the current stack, so approvals and merges show within half a minute.
+    /// Listing the whole repository, which finds the stack in the first place, takes far longer.
+    func refreshStackStatus() async {
+        let members = stack.prefix(12).map(\.number)
+        guard stack.count > 1 else { return }
+        let remote = remote
+        let fresh = await withTaskGroup(of: Pull?.self) { group in
+            for number in members { group.addTask { try? remote.stackEntry(number) } }
+            var found: [Pull] = []
+            for await pull in group { if let pull { found.append(pull) } }
+            return found
+        }
+        var updated = candidates
+        for pull in fresh {
+            if let index = updated.firstIndex(where: { $0.url == pull.url }) { updated[index] = pull }
+        }
+        if updated != candidates { candidates = updated }
+    }
+    /// A forced reload that arrived while one was running. It runs afterwards, since the one in flight may predate the action.
+    private var stackReloadQueued = false
     func loadStack(force: Bool = false) async {
+        if loadingStack, force { stackReloadQueued = true }
         guard let pull = current.session.source.pull, !loadingStack else { return }
         let key = "stack-candidates-v2"
         if stackDate == nil, let saved: [Pull] = cache?.read(key) {
@@ -166,12 +192,22 @@ final class Workspace {
         defer { loadingStack = false }
         let remote = remote
         do {
-            let list = try await Task.detached { try remote.stackCandidates(pull.repo) }.value
+            var list = try await Task.detached { try remote.stackCandidates(pull.repo) }.value
+            // The listing has no reviews. Keeping the ones already read stops approved steps going gray until the next status refresh.
+            let known = Dictionary(candidates.compactMap { pull in pull.reviews.map { (pull.url, $0) } }, uniquingKeysWith: { $1 })
+            for index in list.indices where list[index].reviews == nil { list[index].reviews = known[list[index].url] }
             candidates = list
             stackDate = Date()
             cache?.save(list, as: key)
         } catch {
             stackError = error.localizedDescription
+        }
+        if stackReloadQueued {
+            stackReloadQueued = false
+            loadingStack = false
+            await loadStack(force: true)
+        } else {
+            await refreshStackStatus()
         }
     }
     var branches: [String] = []
@@ -198,6 +234,9 @@ final class Workspace {
             }),
             ("stack", 60, {
                 if !self.tabs.isEmpty { await self.loadStack() }
+            }),
+            ("stack status", 30, {
+                if !self.tabs.isEmpty { await self.refreshStackStatus() }
             }),
             ("queue", 60, { await self.refresh(quiet: true) }),
         ]

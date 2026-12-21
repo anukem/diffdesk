@@ -22,6 +22,7 @@ enum DiffTests {
         testMarkdownTable()
         testMovedNotes()
         testReviewerCandidates()
+        try testVerdict()
         try testDependencies()
         testHighlights()
         testThreadPreviewExtraction()
@@ -374,6 +375,25 @@ enum DiffTests {
         precondition(pairs == ["keep|keep", "old one|new one", "old two|·", "old three|·", "middle|middle",
                                "·|added", "gone|back", "·|extra", "end|end"], "\(pairs)")
         print("Passed side-by-side pairing checks")
+    }
+
+    static func testVerdict() throws {
+        func pull(_ decision: String, _ reviews: String) throws -> Pull {
+            try JSONDecoder().decode(Pull.self, from: Data(#"{"number":1,"title":"t","url":"https://github.com/o/r/pull/1","state":"OPEN","headRefName":"h","baseRefName":"b","updatedAt":"","isDraft":true,"reviewDecision":"\#(decision)","reviews":[\#(reviews)]}"#.utf8))
+        }
+        func review(_ who: String, _ state: String, _ at: String) -> String {
+            #"{"id":"\#(who)\#(at)","body":"","state":"\#(state)","submittedAt":"\#(at)","author":{"login":"\#(who)"}}"#
+        }
+        let found = [
+            try pull("", ""),
+            try pull("APPROVED", ""),
+            try pull("", review("ada", "COMMENTED", "1") + "," + review("ada", "APPROVED", "2")),
+            try pull("REVIEW_REQUIRED", review("ada", "APPROVED", "1") + "," + review("bob", "CHANGES_REQUESTED", "2")),
+            try pull("", review("bob", "CHANGES_REQUESTED", "1") + "," + review("bob", "APPROVED", "2")),
+            try pull("", review("ada", "APPROVED", "1") + "," + review("ada", "DISMISSED", "2")),
+        ].map(\.verdict)
+        precondition(found == [nil, "APPROVED", "APPROVED", "CHANGES_REQUESTED", "APPROVED", nil], "\(found)")
+        print("Passed review verdict checks")
     }
 
     static func testReviewerCandidates() {

@@ -56,13 +56,13 @@ private struct StackStep: View {
     let open: () -> Void
     @State private var hovered = false
 
+    /// The review state. The pull request on screen shows it too, as a filled dot, and so does a draft,
+    /// so an approval is visible wherever it lands.
     private var color: Color {
-        if active { return .primary }
-        if pull.isDraft { return .secondary }
-        switch pull.reviewDecision {
+        switch pull.verdict {
         case "APPROVED": return .green
         case "CHANGES_REQUESTED": return .orange
-        default: return .secondary
+        default: return active ? .primary : .secondary
         }
     }
 

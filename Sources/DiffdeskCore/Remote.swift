@@ -43,7 +43,8 @@ package struct Pull: Codable, Identifiable, Equatable {
     package let createdAt: String?
     package let comments: [ThreadInfo.Comment]?
     package let isDraft: Bool
-    package let reviews: [ReviewPost]?
+    /// Mutable so a quick listing, which has no reviews, can keep the ones already read.
+    package var reviews: [ReviewPost]?
     package let isCrossRepository: Bool?
     package let additions, deletions: Int?
     package struct Check: Codable, Equatable {
@@ -62,6 +63,19 @@ package struct Pull: Codable, Identifiable, Equatable {
     package var descriptionMarkdown: String {
         (body ?? "").replacing(#/(?s)<!--\s*devin-bot-banner-begin\s*-->.*?<!--\s*devin-bot-banner-end\s*-->/#, with: "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    /// Whether the pull request is approved or has changes requested. GitHub's own decision is blank when the
+    /// base branch requires no review, as in the middle of a stack, so each reviewer's latest verdict decides then.
+    package var verdict: String? {
+        if reviewDecision == "APPROVED" || reviewDecision == "CHANGES_REQUESTED" { return reviewDecision }
+        var latest: [String: String] = [:]
+        for review in (reviews ?? []).sorted(by: { ($0.submittedAt ?? "") < ($1.submittedAt ?? "") }) {
+            guard let who = review.author?.login, let state = review.state else { continue }
+            if state == "APPROVED" || state == "CHANGES_REQUESTED" { latest[who] = state }
+            if state == "DISMISSED" { latest[who] = nil }
+        }
+        if latest.values.contains("CHANGES_REQUESTED") { return "CHANGES_REQUESTED" }
+        return latest.values.contains("APPROVED") ? "APPROVED" : nil
     }
     package var group: String {
         switch state {
@@ -334,6 +348,10 @@ package struct Remote {
         let result = try command("gh", ["api","graphql","--paginate","-f","query=\(query)","-f","owner=\(parts[0])",
                                         "-f","repo=\(parts[1])","-F","number=\(pull.number)","--jq",".data.repository.pullRequest.reviewThreads.nodes[] | @json"], root: root)
         return try result.split(separator: "\n").map { try JSONDecoder().decode(ThreadInfo.self, from: Data($0.utf8)) }
+    }
+    /// One pull request with the fields the stack list shows. Far quicker than listing the repository.
+    package func stackEntry(_ number: Int) throws -> Pull {
+        try read(["pr", "view", "\(number)", "--json", fields + ",author,additions,deletions,reviews"])
     }
     package func stackCandidates(_ repo: String) throws -> [Pull] {
         try read(["pr", "list", "-R", repo, "--state", "open", "--limit", "5000", "--json", fields + ",author,additions,deletions"])
