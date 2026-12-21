@@ -10,6 +10,8 @@ struct Overview<DiscussionContent: View>: View {
     let openTicket: (String) -> Void
     @State private var showResolved = false
     @State private var tab = "Description"
+    @State private var choosingState = false
+    @Environment(\.colorScheme) private var scheme
     @FocusState private var editing: Bool
     private var pull: Pull? { review.source.pull }
 
@@ -42,6 +44,7 @@ struct Overview<DiscussionContent: View>: View {
                     }.foregroundStyle(.secondary).environment(\.interfaceSize, space.scaled(11))
                 }
             }
+            if let pull, pull.state == "OPEN" { status(pull) }
             if review.writingReview { editor }
             if !review.receipt.isEmpty { Text(review.receipt).foregroundStyle(.secondary) }
             HStack(spacing: 16) {
@@ -134,6 +137,54 @@ struct Overview<DiscussionContent: View>: View {
             }
             DiscussionBody(comment.displayBody)
         }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// The pull request's state, with the way out of it: a draft can be marked ready, and an open one sent back.
+    private func status(_ pull: Pull) -> some View {
+        let dark = scheme == .dark
+        return HStack(spacing: 10) {
+            Button { choosingState = true } label: {
+                HStack(spacing: 6) {
+                    Icon("arrow.triangle.branch").foregroundStyle(pull.isDraft ? Color.secondary : .green)
+                    Text(pull.isDraft ? "Draft" : "Open").fontWeight(.medium)
+                    Icon("chevron.down").foregroundStyle(.secondary)
+                }.contentShape(Rectangle())
+            }.buttonStyle(.hover).disabled(review.posting)
+                .popover(isPresented: $choosingState, arrowEdge: .bottom) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        choice(pull.isDraft ? "Mark ready for review" : "Convert to draft",
+                               pull.isDraft ? "arrow.triangle.pull" : "pencil.circle") { review.perform(.ready(pull.isDraft)) }
+                        choice("Close pull request", "xmark.circle") { review.perform(.close(reopen: false)) }
+                    }.font(family.font(size: space.scaled(12))).environment(\.interfaceSize, space.scaled(12)).padding(6)
+                }
+            Spacer(minLength: 0)
+            if review.posting { ProgressView().controlSize(.small) }
+            if pull.isDraft {
+                Button { review.perform(.ready(true)) } label: {
+                    Text("Mark ready for review").fontWeight(.medium)
+                        .padding(.horizontal, 11).padding(.vertical, 5)
+                        .foregroundStyle(dark ? Color.black : .white)
+                        .background(dark ? Color.white : Color(white: 0.13), in: RoundedRectangle(cornerRadius: 6))
+                }.buttonStyle(.hover(radius: 6, tint: dark ? .black : .white, strength: 2.5)).disabled(review.posting)
+                    .help("Ask for reviews on this pull request")
+            }
+        }.font(family.font(size: space.scaled(12))).environment(\.interfaceSize, space.scaled(12))
+            .padding(.leading, 12).padding(.trailing, 6).padding(.vertical, 6)
+            .background(dark ? Color(white: 0.17) : .white, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(.primary.opacity(0.1), lineWidth: 0.8))
+    }
+
+    private func choice(_ title: String, _ icon: String, action: @escaping () -> Void) -> some View {
+        Button {
+            choosingState = false
+            action()
+        } label: {
+            HStack(spacing: 7) {
+                Icon(icon).foregroundStyle(.secondary)
+                Text(title)
+                Spacer(minLength: 16)
+            }.padding(.horizontal, 8).padding(.vertical, 5).contentShape(Rectangle())
+        }.buttonStyle(.hover(radius: 5))
     }
 
     private func branch(_ name: String, copyIcon: Bool = false) -> some View {

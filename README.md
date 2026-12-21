@@ -187,6 +187,8 @@ The + beside Reviewers in the Info panel requests a review from a person or a
 team you find by name.
 The review menu and Quick Actions can close a PR without merging, or reopen a
 closed one.
+The Overview shows whether an open PR is a draft, with a button to mark it ready
+for review and a menu to send it back to draft.
 
 When commits are pushed to a PR you have open, a New commits button appears in
 the toolbar. It reloads the diff at the newest commit and keeps your drafts on

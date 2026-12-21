@@ -94,6 +94,9 @@ struct QuickActions: View {
                 space.reload(review)
             })
             if pull.state == "OPEN", !review.posting {
+                actions.append(pull.isDraft
+                    ? Item("Mark ready for review", "arrow.triangle.pull", "Draft · #\(pull.number)") { review.perform(.ready(true)) }
+                    : Item("Convert to draft", "pencil.circle", "#\(pull.number)") { review.perform(.ready(false)) })
                 actions.append(Item("Close pull request", "xmark.circle", "Without merging · #\(pull.number)") { review.perform(.close(reopen: false)) })
             } else if pull.state == "CLOSED", !review.posting {
                 actions.append(Item("Reopen pull request", "arrow.uturn.backward.circle", "#\(pull.number)") { review.perform(.close(reopen: true)) })

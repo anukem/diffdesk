@@ -121,6 +121,11 @@ struct ReviewView: View {
                 Divider()
                 mergeOptions
                 Divider()
+                if review.source.pull?.isDraft == true {
+                    Button { review.perform(.ready(true)) } label: { Label("Mark ready for review", systemImage: "arrow.triangle.pull") }
+                } else {
+                    Button { review.perform(.ready(false)) } label: { Label("Convert to draft", systemImage: "pencil.circle") }
+                }
                 Button(role: .destructive) { review.perform(.close(reopen: false)) } label: {
                     Label("Close pull request", systemImage: "xmark.circle")
                 }
