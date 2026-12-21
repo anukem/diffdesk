@@ -452,6 +452,7 @@ struct ComposerCard: View {
     @State var note: Note
     @State private var failure: String?
     @State private var login: String?
+    @State private var choosingSeverity = false
     @FocusState private var focused: Bool
     @Environment(\.colorScheme) private var scheme
     @Environment(\.interfaceSize) private var interfaceSize
@@ -465,13 +466,29 @@ struct ComposerCard: View {
                 Avatar(url: login.flatMap { URL(string: "https://github.com/\($0).png?size=48") },
                        initials: login.map { String($0.prefix(2).uppercased()) } ?? "··")
                 Text(login ?? "You").fontWeight(.medium).lineLimit(1)
-                Menu {
-                    ForEach(["note","question","suggestion","issue","blocking"], id: \.self) { severity in
-                        Button(severity.capitalized) { note.severity = severity }
+                // A system menu draws its label at the system size, whatever the text around it is.
+                Button { choosingSeverity = true } label: {
+                    HStack(spacing: 3) {
+                        Text(note.severity.capitalized)
+                        Icon("chevron.down")
+                    }.foregroundStyle(.secondary).contentShape(Rectangle())
+                }.buttonStyle(.hover).help("Severity, for local draft exports")
+                    .popover(isPresented: $choosingSeverity, arrowEdge: .bottom) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            ForEach(["note","question","suggestion","issue","blocking"], id: \.self) { severity in
+                                Button {
+                                    note.severity = severity
+                                    choosingSeverity = false
+                                } label: {
+                                    HStack(spacing: 6) {
+                                        Icon("checkmark").opacity(note.severity == severity ? 1 : 0)
+                                        Text(severity.capitalized)
+                                        Spacer(minLength: 12)
+                                    }.padding(.horizontal, 8).padding(.vertical, 5).contentShape(Rectangle())
+                                }.buttonStyle(.hover(radius: 5))
+                            }
+                        }.uiFont(size: 11).environment(\.interfaceSize, interfaceSize).padding(6)
                     }
-                } label: { Text(note.severity.capitalized).foregroundStyle(.secondary) }
-                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().hoverHighlight()
-                    .help("Severity, for local draft exports")
                 Spacer(minLength: 0)
                 if review.draft.comments.contains(where: { $0.id == note.id }) {
                     Button {
@@ -486,10 +503,10 @@ struct ComposerCard: View {
             }.padding(.horizontal, 12).padding(.vertical, 10)
             TextField("Leave a comment…", text: $note.body, axis: .vertical).lineLimit(2...12)
                 .textFieldStyle(.plain).focused($focused)
-                .padding(.leading, 25).padding(.horizontal, 12).padding(.bottom, 10)
+                .padding(.leading, Avatar.indent(text: interfaceSize)).padding(.horizontal, 12).padding(.bottom, 10)
             if let failure {
                 Text(failure).foregroundStyle(.red).textSelection(.enabled)
-                    .padding(.leading, 25).padding(.horizontal, 12).padding(.bottom, 8).fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, Avatar.indent(text: interfaceSize)).padding(.horizontal, 12).padding(.bottom, 8).fixedSize(horizontal: false, vertical: true)
             }
             Divider()
             HStack(spacing: 10) {

@@ -98,7 +98,7 @@ package struct Discussion: View {
                         if !inline, comment.id == comments.first?.id { location }
                         DiscussionBody(comment.displayBody).fixedSize(horizontal: false, vertical: true)
                         reactions(comment)
-                    }.padding(.leading, 25).padding(.horizontal, side).padding(.bottom, 12)
+                    }.padding(.leading, Avatar.indent(text: interfaceSize)).padding(.horizontal, side).padding(.bottom, 12)
                         .padding(.top, inline || comment.id != comments.first?.id ? 0 : 8)
                         .contentShape(Rectangle())
                         .onTapGesture { jump?() }

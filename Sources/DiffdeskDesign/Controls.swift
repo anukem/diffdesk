@@ -222,6 +222,9 @@ package struct Avatar: View {
         self.text = text
         self.tint = tint
     }
+    /// How far text under an avatar and name indents to line up with the name, given the usual 7 pt gap.
+    package static func indent(text: CGFloat?) -> CGFloat { (text ?? 11) * 1.6 + 7 }
+
     package var body: some View {
         let side = (text ?? interfaceSize ?? 11) * 1.6
         AsyncImage(url: url) { phase in
