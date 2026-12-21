@@ -1,4 +1,5 @@
 import DiffdeskCore
+import DiffdeskDesign
 import Foundation
 
 @main
@@ -18,6 +19,7 @@ enum DiffTests {
         testReadingOrder()
         testClaudeStream()
         testPairs()
+        testMarkdownTable()
         try testDependencies()
         testHighlights()
         testThreadPreviewExtraction()
@@ -370,6 +372,15 @@ enum DiffTests {
         precondition(pairs == ["keep|keep", "old one|new one", "old two|·", "old three|·", "middle|middle",
                                "·|added", "gone|back", "·|extra", "end|end"], "\(pairs)")
         print("Passed side-by-side pairing checks")
+    }
+
+    static func testMarkdownTable() {
+        let table = MarkdownTable("| Window | Start | Result |\n|---|:--:|--:|\n| A | `a | b` | Kept |\n| B \\| C | 1997 |\nD | x | y | z")!
+        precondition(table.header == ["Window", "Start", "Result"] && table.sides == [.leading, .center, .trailing])
+        precondition(table.rows == [["A", "`a | b`", "Kept"], ["B | C", "1997", ""], ["D", "x", "y"]], "\(table.rows)")
+        precondition(MarkdownTable.isRule("|---|---|") && MarkdownTable.isRule(":-- | --:") && !MarkdownTable.isRule("| a | b |"))
+        precondition(!MarkdownTable.isRule("a | b") && !MarkdownTable.isRule("||") && MarkdownTable("| a |\n| b |") == nil)
+        print("Passed Markdown table checks")
     }
 
     static func testClaudeStream() {

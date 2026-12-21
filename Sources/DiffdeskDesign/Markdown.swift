@@ -48,7 +48,9 @@ package struct DescriptionText: View {
             if lines.isEmpty { Text("No description").foregroundStyle(.secondary) }
             ForEach(lines.indices, id: \.self) { i in
                 let line = lines[i].text
-                if lines[i].code {
+                if lines[i].table, let table = MarkdownTable(line) {
+                    TableBlock(table: table, size: interfaceSize ?? size)
+                } else if lines[i].code {
                     HStack(alignment: .top, spacing: 10) {
                         Text(verbatim: line).font(.code((interfaceSize ?? size) * 11.5 / 13))
                             .fixedSize(horizontal: false, vertical: true)
@@ -80,25 +82,137 @@ package struct DescriptionText: View {
         }.uiFont(size: size).textSelection(.enabled)
     }
 
-    private var blocks: [(text: String, code: Bool)] {
-        var result: [(String, Bool)] = []
+    private var blocks: [(text: String, code: Bool, table: Bool)] {
+        var result: [(String, Bool, Bool)] = []
         var fence: String?
         var code: [String] = []
-        for raw in markdown.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
+        let all = markdown.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map(String.init)
+        var index = 0
+        while index < all.count {
+            let raw = all[index]
             let line = raw.trimmingCharacters(in: .whitespaces)
+            index += 1
             if let marker = fence {
                 if line == marker {
-                    result.append((code.joined(separator: "\n"), true))
+                    result.append((code.joined(separator: "\n"), true, false))
                     code.removeAll()
                     fence = nil
-                } else { code.append(String(raw)) }
+                } else { code.append(raw) }
             } else if line.hasPrefix("```") || line.hasPrefix("~~~") {
                 fence = String(line.prefix(while: { $0 == line.first }))
+            } else if line.contains("|"), index < all.count, MarkdownTable.isRule(all[index]) {
+                // A header row, the rule under it, then rows until a line without a column break.
+                var rows = [line]
+                while index < all.count, all[index].contains("|") {
+                    rows.append(all[index].trimmingCharacters(in: .whitespaces))
+                    index += 1
+                }
+                result.append((rows.joined(separator: "\n"), false, true))
             } else if !line.isEmpty {
-                result.append((line, false))
+                result.append((line, false, false))
             }
         }
-        if !code.isEmpty { result.append((code.joined(separator: "\n"), true)) }
+        if !code.isEmpty { result.append((code.joined(separator: "\n"), true, false)) }
         return result
+    }
+}
+
+/// A Markdown pipe table: a header row, a rule of dashes that may set each column's alignment, then rows.
+package struct MarkdownTable: Equatable {
+    package enum Side: Equatable { case leading, center, trailing }
+    package let header: [String]
+    package let sides: [Side]
+    package let rows: [[String]]
+    package let source: String
+
+    package init?(_ text: String) {
+        let lines = text.split(whereSeparator: \.isNewline).map(String.init)
+        guard lines.count >= 2, Self.isRule(lines[1]) else { return nil }
+        let header = Self.cells(lines[0])
+        self.header = header
+        sides = Self.cells(lines[1]).map { rule in
+            rule.hasSuffix(":") ? (rule.hasPrefix(":") ? .center : .trailing) : .leading
+        }
+        // A short row gets blanks and a long one loses its extras, so every row has the header's columns.
+        rows = lines.dropFirst(2).map { line in
+            let found = Self.cells(line)
+            return (0..<header.count).map { $0 < found.count ? found[$0] : "" }
+        }
+        source = text
+    }
+
+    package static func isRule(_ line: String) -> Bool {
+        let found = cells(line)
+        return line.contains("-") && !found.isEmpty && found.allSatisfy { $0.wholeMatch(of: #/:?-+:?/#) != nil }
+    }
+
+    /// Splits a row at its column breaks. A break inside inline code or after a backslash is text.
+    package static func cells(_ line: String) -> [String] {
+        var found: [String] = [], cell = "", inCode = false, escaped = false
+        for character in line.trimmingCharacters(in: .whitespaces) {
+            if escaped {
+                if character != "|" { cell.append("\\") }
+                cell.append(character)
+                escaped = false
+            } else if character == "\\" {
+                escaped = true
+            } else if character == "|" && !inCode {
+                found.append(cell)
+                cell = ""
+            } else {
+                if character == "`" { inCode.toggle() }
+                cell.append(character)
+            }
+        }
+        found.append(cell)
+        // The breaks at the two edges of a row enclose nothing.
+        if found.first?.trimmingCharacters(in: .whitespaces).isEmpty == true { found.removeFirst() }
+        if found.last?.trimmingCharacters(in: .whitespaces).isEmpty == true { found.removeLast() }
+        return found.map { $0.trimmingCharacters(in: .whitespaces) }
+    }
+}
+
+private struct TableBlock: View {
+    let table: MarkdownTable
+    let size: CGFloat
+    @State private var hovered = false
+
+    var body: some View {
+        Grid(alignment: .leading, horizontalSpacing: size * 1.8, verticalSpacing: size * 1.1) {
+            GridRow {
+                ForEach(table.header.indices, id: \.self) { column in
+                    CommentText(bodyText: table.header[column], size: size).foregroundStyle(.secondary)
+                        .gridColumnAlignment(alignment(column))
+                }
+            }
+            ForEach(table.rows.indices, id: \.self) { row in
+                GridRow {
+                    ForEach(table.rows[row].indices, id: \.self) { column in
+                        CommentText(bodyText: table.rows[row][column], size: size).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+        }.padding(.horizontal, size * 1.3).padding(.vertical, size * 1.1).frame(maxWidth: .infinity, alignment: .leading)
+            .background(.primary.opacity(0.02), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(.primary.opacity(0.1), lineWidth: 0.8))
+            .overlay(alignment: .topTrailing) {
+                Button {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(table.source, forType: .string)
+                } label: { Icon("doc.on.doc") }
+                    .buttonStyle(.hover).foregroundStyle(.secondary).help("Copy table as Markdown")
+                    .padding(8).opacity(hovered ? 1 : 0)
+            }
+            .onHover { hovered = $0 }
+            .padding(.vertical, 4)
+    }
+
+    private func alignment(_ column: Int) -> HorizontalAlignment {
+        guard column < table.sides.count else { return .leading }
+        switch table.sides[column] {
+        case .leading: return .leading
+        case .center: return .center
+        case .trailing: return .trailing
+        }
     }
 }
