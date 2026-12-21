@@ -555,6 +555,15 @@ struct ComposerCard: View {
                     .strokeBorder(.primary.opacity(0.12), lineWidth: 0.6)
             }
             .onAppear { focused = true }
+            // Opened from the Comment or Add to Chat choice, the popover still holds the keyboard as it
+            // closes, so the cursor is placed again once it has gone.
+            .task(id: note.id) {
+                for delay in [80, 250] {
+                    try? await Task.sleep(for: .milliseconds(delay))
+                    if Task.isCancelled || focused { break }
+                    focused = true
+                }
+            }
             .task {
                 if login == nil, let root = review.source.repoRoot {
                     login = try? await Task.detached {
