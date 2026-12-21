@@ -193,7 +193,8 @@ preview it or remove it with the x before sending.
 Chat uses `claude` on PATH. Press Return to send and Option-Return for a new line. Answers stream in as
 Claude writes them, and the send button becomes Stop while one is arriving. Asking a question includes the diff (including
 folded files), prior messages and the references you last looked up, which you
-can remove from the question. It never runs automatically.
+can remove from the question. Chat is also in the file viewer's side panel and
+in Quick Actions (Cmd-K). It never runs automatically.
 
 ## License
 

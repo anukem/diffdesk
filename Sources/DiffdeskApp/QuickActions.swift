@@ -73,6 +73,18 @@ struct QuickActions: View {
             return changed + related
         }
         var actions = [Item("Go to file", "doc.text.magnifyingglass", "⌘P") { space.palette = .files }]
+        actions.append(Item("Chat", "bubble.left", "Ask Claude about this diff") {
+            // The file viewer has its own side panel. In the diff, Chat takes the inspector from References.
+            if review.reader.current != nil {
+                review.reader.chat = true
+            } else {
+                review.trail.dismiss()
+                review.overview = false
+                space.inspector = true
+                review.assistant.open = true
+            }
+            review.assistant.focusRequests += 1
+        })
         if review.source.repoRoot != nil {
             actions.append(Item("Open repository file", "folder", "⌘O") { space.palette = .repository })
         }
@@ -97,6 +109,11 @@ struct QuickActions: View {
         actions.append(Item("Show diff", "arrow.left.arrow.right") { review.reader.close(); review.overview = false })
         actions.append(Item("Expand all files", "arrow.up.left.and.arrow.down.right") { review.folded = [] })
         actions.append(Item("Collapse all files", "arrow.down.right.and.arrow.up.left") { review.folded = Set(review.files.map(\.id)) })
+        actions.append(Item(split ? "Unified diff" : "Side-by-side diff", "rectangle.split.2x1", split ? "One column" : "Old on the left, new on the right") {
+            split.toggle()
+            review.reader.close()
+            review.overview = false
+        })
         actions.append(Item("Toggle dark mode", "moon", "⇧⌘D") { night.toggle() })
         for (index, target) in space.stack.enumerated() where target.url != review.session.source.pull?.url {
             actions.append(Item("Go to PR #\(index + 1)", "square.stack", "Stack · #\(target.number) · \(target.title)") {
@@ -109,11 +126,6 @@ struct QuickActions: View {
         let typed = words.map { $0.lowercased() }
         if let last = typed.last, let number = Int(last.drop { $0 == "#" }), number > 0,
            typed.dropLast().allSatisfy({ ["open", "pr"].contains($0) }) {
-        actions.append(Item(split ? "Unified diff" : "Side-by-side diff", "rectangle.split.2x1", split ? "One column" : "Old on the left, new on the right") {
-            split.toggle()
-            review.reader.close()
-            review.overview = false
-        })
             return [Item("Open PR #\(number)", "arrow.triangle.pull", "↩") { space.open(number: number) }] + found
         }
         let hint = Item("Open PR…", "arrow.triangle.pull", "Type a number") {

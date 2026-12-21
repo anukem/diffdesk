@@ -13,6 +13,8 @@ final class FileReader {
     var history: [Page] = []
     var current: Page? { history.last }
     var symbol: String?
+    /// Whether the side panel shows Chat instead of References.
+    var chat = false
     var trail = Trail()
     var info: SymbolInfo?
     var inspecting = false
@@ -24,6 +26,7 @@ final class FileReader {
     }
     func close() {
         clearSymbol()
+        chat = false
         history.removeAll()
     }
     func clearSymbol() {
@@ -37,6 +40,7 @@ final class FileReader {
         let parts = url.pathComponents
         guard parts.count == 4, let line = Int(parts[1]), let column = Int(parts[2]) else { return }
         clearSymbol()
+        chat = false
         symbol = parts[3]
         history[history.count - 1].line = line
         trail.follow(parts[3], source: source)
@@ -84,6 +88,7 @@ struct RepositoryViewer: View {
                 Divider()
                 GeometryReader { geometry in
                 let panelWidth = max(300, geometry.size.width * 0.47)
+                let wide = reader.trail.fullWidth && !reader.chat
                 ZStack(alignment: .trailing) {
                     ScrollViewReader { proxy in
                         ScrollView {
@@ -105,20 +110,35 @@ struct RepositoryViewer: View {
                             if let target { proxy.scrollTo(target, anchor: .center) }
                         }
                     }.frame(maxWidth: .infinity).id(page.id)
-                        .padding(.trailing, reader.symbol == nil ? 0 : panelWidth)
-                        .opacity(reader.trail.fullWidth ? 0 : 1)
-                    if reader.symbol != nil {
+                        .padding(.trailing, reader.symbol == nil && !reader.chat ? 0 : panelWidth)
+                        .opacity(wide ? 0 : 1)
+                    if reader.symbol != nil || reader.chat {
                         VStack(spacing: 0) {
-                            HStack {
-                                Text("References").fontWeight(.medium)
+                            HStack(spacing: 4) {
+                                if reader.symbol != nil {
+                                    Button("References") { reader.chat = false }
+                                        .buttonStyle(ReviewTabStyle(selected: !reader.chat, bordered: false))
+                                }
+                                Button("Chat") { reader.chat = true }
+                                    .buttonStyle(ReviewTabStyle(selected: reader.chat, bordered: false))
                                 Spacer()
-                                ReferenceControls(trail: reader.trail) { reader.clearSymbol() }
+                                if reader.chat {
+                                    Button { reader.chat = false } label: { Icon("xmark") }
+                                        .buttonStyle(.hover).foregroundStyle(.secondary).help("Close chat (Esc)")
+                                } else {
+                                    ReferenceControls(trail: reader.trail) { reader.clearSymbol() }
+                                }
                             }.padding(14)
-                            TrailView(review: review, trail: reader.trail, reader: reader)
-                        }.frame(width: reader.trail.fullWidth ? geometry.size.width : panelWidth)
+                            if reader.chat {
+                                AssistantView(review: review, assistant: review.assistant, trail: reader.trail)
+                            } else {
+                                TrailView(review: review, trail: reader.trail, reader: reader)
+                            }
+                        }.frame(width: wide ? geometry.size.width : panelWidth)
+                            .background(.background)
                             .overlay(alignment: .leading) {
                                 // A bare Divider is horizontal here and would cut across the panel.
-                                if !reader.trail.fullWidth { Color.primary.opacity(0.1).frame(width: 1) }
+                                if !wide { Color.primary.opacity(0.1).frame(width: 1) }
                             }
                     }
                 }.environment(\.openURL, OpenURLAction { url in
@@ -130,7 +150,9 @@ struct RepositoryViewer: View {
                 }
             }
         }.frame(maxWidth: .infinity, maxHeight: .infinity).background(.background)
-            .onExitCommand { if reader.symbol != nil { reader.clearSymbol() } else { reader.close() } }
+            .onExitCommand {
+                if reader.chat { reader.chat = false } else if reader.symbol != nil { reader.clearSymbol() } else { reader.close() }
+            }
     }
 
     private func load(_ page: FileReader.Page) async {
