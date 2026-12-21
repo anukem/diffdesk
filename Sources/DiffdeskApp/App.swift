@@ -38,7 +38,11 @@ final class Delegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         do {
             registerDiffdeskFonts()
-            guard let id = CommandLine.arguments.dropFirst().last else { throw Failure("Launch with the native diffdesk CLI") }
+            adoptShellPath()
+            // The Dock and Finder pass no session, so reopen the review that was in front last time.
+            guard let id = CommandLine.arguments.dropFirst().last ?? UserDefaults.standard.string(forKey: "lastSession") else {
+                throw Failure("No review to reopen yet. Open one from a Git checkout with `diffdesk pr <number>` or `diffdesk`.")
+            }
             let model = try Review(Session.load(id))
             model.overview = CommandLine.arguments.contains("--overview")
             review = model
@@ -90,9 +94,47 @@ final class Delegate: NSObject, NSApplicationDelegate {
             NSApp.activate()
         } catch {
             fputs("\(error.localizedDescription)\n", stderr)
+            // A launch from the Dock has no terminal to show the reason in.
+            if isatty(STDERR_FILENO) == 0 {
+                let alert = NSAlert()
+                alert.messageText = "Diffdesk couldn’t open"
+                alert.informativeText = error.localizedDescription
+                NSApp.activate()
+                alert.runModal()
+            }
             exit(1)
         }
     }
+    /// The Dock starts apps with a bare PATH, where `gh`, `claude` and `gt` are missing.
+    /// This takes the PATH your login shell would have, as a terminal launch does.
+    private func adoptShellPath() {
+        let environment = ProcessInfo.processInfo.environment
+        guard environment["SHLVL"] == nil else { return }
+        let home = NSHomeDirectory()
+        var path = (environment["PATH"] ?? "/usr/bin:/bin") + ":/opt/homebrew/bin:/usr/local/bin:\(home)/.local/bin"
+        let shell = Process(), output = Pipe()
+        shell.executableURL = URL(filePath: environment["SHELL"] ?? "/bin/zsh")
+        shell.arguments = ["-ilc", "printf '<path>%s</path>' \"$PATH\""]
+        shell.standardOutput = output
+        shell.standardError = FileHandle.nullDevice
+        shell.standardInput = FileHandle.nullDevice
+        if (try? shell.run()) != nil {
+            let done = DispatchSemaphore(value: 0)
+            var text = ""
+            DispatchQueue.global().async {
+                text = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+                done.signal()
+            }
+            if done.wait(timeout: .now() + 3) == .success,
+               let found = text.firstMatch(of: #/<path>(.+)<\/path>/#), !found.1.isEmpty {
+                path = String(found.1)
+            } else {
+                shell.terminate()
+            }
+        }
+        setenv("PATH", path, 1)
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
     func applicationWillTerminate(_ notification: Notification) {
         guard let review, !review.submitted else { return }

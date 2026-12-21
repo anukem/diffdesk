@@ -89,7 +89,8 @@ export. Drafts and receipts use `~/.diffdesk/sessions`; reviewed files share
 Run `pr <number|url>` in the corresponding checkout with `gh` authenticated.
 Missing commits are fetched without checking out the branch. Cmd-\\ toggles
 the inbox. Pick a review to open another tab. Open PR tabs are
-remembered per checkout and reopen on the next launch. The lists reload every
+remembered per checkout and reopen on the next launch. Opening the app from the Dock
+or Finder, with no review named, reopens the review that was in front last time. The lists reload every
 minute while the sidebar is open. Reviewed by you holds open PRs you have already reviewed. To review lists personal
 requests first, then team requests, with no duplicates. GitHub returns up
 to 100 results per search (direct and combined). PR stack follows base/head

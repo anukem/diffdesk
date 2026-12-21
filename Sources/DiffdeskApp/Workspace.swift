@@ -26,6 +26,7 @@ final class Workspace {
     /// Remembered tabs that are still loading. They stay in the saved list, so quitting early keeps them.
     private var restoring: [Memory.Item] = []
     private func persist() {
+        if !tabs.isEmpty { UserDefaults.standard.set(current.session.sessionId, forKey: "lastSession") }
         guard let cache else { return }
         let pulls = tabs.compactMap { tab -> Memory.Item? in
             guard let pull = tab.session.source.pull else { return nil }
