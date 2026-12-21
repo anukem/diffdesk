@@ -21,6 +21,7 @@ struct ReviewView: View {
     @AppStorage("night") private var night = false
     @AppStorage("splitDiff") private var split = false
     @State private var toast: String?
+    @State private var headers = HeaderFrames()
 
     var body: some View {
         GeometryReader { geometry in
@@ -369,10 +370,42 @@ struct ReviewView: View {
         }
     }
 
+    /// Where each file header on screen sits. Not observed: it changes on every scroll frame.
+    private final class HeaderFrames { var frames: [String: CGRect] = [:] }
+    /// How many file headers stay at the top before the oldest gives way.
+    private static let stacked = 4
+
+    /// Works out which file is being read: the last one whose header has reached the bottom of the
+    /// stack of headers before it.
+    private func dock() {
+        let known = review.files.enumerated().compactMap { index, file in headers.frames[file.id].map { (index, $0) } }
+        guard let first = known.first else { return }
+        let reached = known.last { index, frame in frame.minY <= CGFloat(min(index, Self.stacked - 1)) * frame.height + 0.5 }
+        // Headers far above are not laid out. When none on screen has reached the stack, the file before them is being read.
+        let index = reached?.0 ?? max(0, first.0 - 1)
+        // Guarded: observable writes invalidate even when the value is unchanged,
+        // and a write inside layout can feed the next layout pass.
+        if review.activeFile != review.files[index].id { review.activeFile = review.files[index].id }
+    }
+
+    private func header(_ file: Change, changed: @escaping () -> Void = {}) -> some View {
+        FileHeader(file: file, folded: Binding(get: { review.folded.contains(file.id) }, set: {
+            if $0 { review.folded.insert(file.id) } else { review.folded.remove(file.id) }
+            changed()
+        }), reviewed: Binding(get: { review.viewed.contains(file.id) }, set: { _ in
+            review.mark(file)
+            changed()
+        }), code: review.testCases[file.id] == nil ? nil : Binding(get: { review.testCode.contains(file.id) }, set: {
+            if $0 { review.testCode.insert(file.id) } else { review.testCode.remove(file.id) }
+            review.folded.remove(file.id)
+            changed()
+        }))
+    }
+
     private var diff: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
+                LazyVStack(spacing: 0) {
                     if review.overview {
                         Overview(review: review, drafts: drafts, openTicket: openTicket)
                             .frame(maxWidth: 604).padding(.horizontal, 20).padding(.vertical, 34)
@@ -384,19 +417,13 @@ struct ReviewView: View {
                             Section {
                                 FileBody(review: review, file: file, size: space.textSize)
                             } header: {
-                                FileHeader(file: file, folded: Binding(get: { review.folded.contains(file.id) }, set: {
-                                    if $0 { review.folded.insert(file.id) } else { review.folded.remove(file.id) }
-                                }), reviewed: Binding(get: { review.viewed.contains(file.id) }, set: { _ in review.mark(file) }),
-                                           code: review.testCases[file.id] == nil ? nil : Binding(get: { review.testCode.contains(file.id) }, set: {
-                                    if $0 { review.testCode.insert(file.id) } else { review.testCode.remove(file.id) }
-                                    review.folded.remove(file.id)
-                                }))
+                                header(file)
                                     .id(file.id)
-                                    .onGeometryChange(for: Bool.self) { abs($0.frame(in: .scrollView).minY) < 1 } action: { pinned in
-                                        // Guarded: observable writes invalidate even when the value is unchanged,
-                                        // and a write inside layout can feed the next layout pass.
-                                        if pinned, review.activeFile != file.id { review.activeFile = file.id }
+                                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .scrollView) } action: { frame in
+                                        headers.frames[file.id] = frame
+                                        dock()
                                     }
+                                    .onDisappear { headers.frames[file.id] = nil }
                             }
                             if !review.folded.contains(file.id) {
                                 Color.clear.frame(height: 6)
@@ -405,6 +432,24 @@ struct ReviewView: View {
                     }
                 }.coordinateSpace(name: "diffRows").frame(maxWidth: .infinity)
                     .background(VimScroll(enabled: review.reader.current == nil))
+            }.overlay(alignment: .top) {
+                // The headers of the file on screen and up to three before it stay stacked at the top,
+                // so a file can be marked reviewed after scrolling past it.
+                if !review.overview, let active = review.files.firstIndex(where: { $0.id == review.activeFile }) {
+                    VStack(spacing: 0) {
+                        ForEach(review.files[max(0, active - (Self.stacked - 1))...active]) { file in
+                            header(file) {
+                                // Folding a file above shortens what is above the window, which would move
+                                // the place being read. This brings the current file back under the stack.
+                                guard file.id != review.activeFile, let current = review.activeFile else { return }
+                                Task {
+                                    await Task.yield()
+                                    proxy.scrollTo(current, anchor: UnitPoint(x: 0, y: 0.12))
+                                }
+                            }
+                        }
+                    }.shadow(color: .black.opacity(0.06), radius: 3, y: 2)
+                }
             }.task(id: review.target) {
                 guard let target = review.target else { return }
                 await Task.yield()

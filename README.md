@@ -66,6 +66,10 @@ The split button in the toolbar, or Side-by-side diff in Quick Actions, puts the
 old code on the left and the new code on the right. Files that are entirely
 new or deleted stay in one column. The choice is remembered.
 
+While you scroll, the header of the file you are reading stays at the top with
+the headers of up to three files before it, so you can mark a file reviewed
+after you have scrolled past it.
+
 Files appear in reading order, not path order: a file comes after the changed
 files it uses, and test files come last. The order is worked out from names in
 the diff, so files that do not mention each other keep Git's order.
