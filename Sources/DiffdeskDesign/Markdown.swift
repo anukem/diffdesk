@@ -2,13 +2,23 @@ import SwiftUI
 
 package struct CommentText: View {
     @State private var hovered = false
+    @Environment(\.interfaceSize) private var interfaceSize
     let bodyText: String
-    package init(bodyText: String) { self.bodyText = bodyText }
+    /// The size of the text around it, when that is not the interface size.
+    let size: CGFloat?
+    package init(bodyText: String, size: CGFloat? = nil) {
+        self.bodyText = bodyText
+        self.size = size
+    }
     private var text: AttributedString {
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
         var text = (try? AttributedString(markdown: bodyText, options: options)) ?? AttributedString(bodyText)
+        // Left alone, inline code takes the system monospaced font, which runs larger and heavier than the text
+        // around it. The code font, a little under the text size, sits level with it.
+        let code = (size ?? interfaceSize ?? 12) * 0.94
         for run in text.runs where run.inlinePresentationIntent?.contains(.code) == true {
             text[run.range].backgroundColor = Color.primary.opacity(0.07)
+            text[run.range].font = .code(code, bold: run.inlinePresentationIntent?.contains(.stronglyEmphasized) == true)
         }
         return text
     }
@@ -51,7 +61,8 @@ package struct DescriptionText: View {
                     }.padding(14).background(.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 7))
                         .padding(.vertical, 4)
                 } else if let heading = line.firstMatch(of: #/^#{1,6}\s+(.+)/#) {
-                    CommentText(bodyText: String(heading.1)).font(family.font(size: (interfaceSize ?? size) * 16 / 13, weight: .semibold))
+                    CommentText(bodyText: String(heading.1), size: (interfaceSize ?? size) * 16 / 13)
+                        .font(family.font(size: (interfaceSize ?? size) * 16 / 13, weight: .semibold))
                         .padding(.top, i == 0 ? 0 : 9)
                 } else if line == "---" || line == "***" {
                     Divider()
@@ -60,10 +71,10 @@ package struct DescriptionText: View {
                         if let mark = item.1 {
                             Icon(mark == " " ? "square" : "checkmark.square.fill").foregroundStyle(.secondary)
                         } else { Text("•").foregroundStyle(.secondary) }
-                        CommentText(bodyText: String(item.2))
+                        CommentText(bodyText: String(item.2), size: interfaceSize ?? size)
                     }
                 } else {
-                    CommentText(bodyText: line)
+                    CommentText(bodyText: line, size: interfaceSize ?? size)
                 }
             }
         }.uiFont(size: size).textSelection(.enabled)
