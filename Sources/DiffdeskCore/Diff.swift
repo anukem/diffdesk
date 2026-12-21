@@ -152,6 +152,16 @@ package struct Change: Identifiable {
         return before == after ? "modified" : "renamed"
     }
 
+    /// Identifies what the file's change does, not where it sits: the added and removed lines in order.
+    /// It survives new commits and rebases that leave this file's change alone. Nil for a file with no
+    /// lines to compare, such as a binary, whose change cannot be told apart.
+    package var changeDigest: String? {
+        let changed = hunks.flatMap(\.rows).filter { $0.kind == "addition" || $0.kind == "deletion" }.map(\.raw)
+        guard !changed.isEmpty else { return nil }
+        let hash = changed.joined(separator: "\n").utf8.reduce(UInt64(14695981039346656037)) { ($0 ^ UInt64($1)) &* 1099511628211 }
+        return "lines-" + String(hash, radix: 16)
+    }
+
     // Match src/lib/reviewState.ts, including JavaScript's UTF-16 hash input.
     package var fingerprint: String {
         var fields = [before ?? "null", after ?? "null", path, status, String(added),

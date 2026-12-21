@@ -23,6 +23,7 @@ enum DiffTests {
         testMovedNotes()
         testReviewerCandidates()
         try testVerdict()
+        testChangeDigest()
         try testDependencies()
         testHighlights()
         testThreadPreviewExtraction()
@@ -375,6 +376,20 @@ enum DiffTests {
         precondition(pairs == ["keep|keep", "old one|new one", "old two|·", "old three|·", "middle|middle",
                                "·|added", "gone|back", "·|extra", "end|end"], "\(pairs)")
         print("Passed side-by-side pairing checks")
+    }
+
+    static func testChangeDigest() {
+        func file(_ header: String, _ lines: [String]) -> Change {
+            Change.parse("diff --git a/a.kt b/a.kt\n--- a/a.kt\n+++ b/a.kt\n\(header)\n" + lines.joined(separator: "\n") + "\n")[0]
+        }
+        let first = file("@@ -10,3 +10,3 @@ fun a()", [" keep", "-old", "+new", " end"])
+        let moved = file("@@ -40,4 +42,4 @@ fun b()", [" other", " keep", "-old", "+new"])
+        let edited = file("@@ -10,3 +10,3 @@ fun a()", [" keep", "-old", "+newer", " end"])
+        precondition(first.changeDigest != nil && first.changeDigest == moved.changeDigest && first.fingerprint != moved.fingerprint)
+        precondition(first.changeDigest != edited.changeDigest)
+        let binary = Change.parse("diff --git a/a.png b/a.png\nBinary files a/a.png and b/a.png differ\n")[0]
+        precondition(binary.changeDigest == nil)
+        print("Passed change digest checks")
     }
 
     static func testVerdict() throws {

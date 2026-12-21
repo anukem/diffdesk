@@ -47,6 +47,8 @@ final class Review {
     var receipts = 0
     var viewed: Set<String> = []
     var folded: Set<String> = []
+    /// Files you marked reviewed at earlier commits whose change is different now.
+    var changedSinceReview: Set<String> = []
     /// Tests each test file's diff touches, and the test files showing code instead of that summary.
     var testCases: [String: [TestCase]] = [:]
     var testCode: Set<String> = []
@@ -134,6 +136,7 @@ final class Review {
             }
         }.joined(separator: "\n")
         viewed = Set(files.filter { marks.contains($0, source: source) }.map(\.id))
+        changedSinceReview = Set(files.filter { marks.changedSinceReview($0, source: source) }.map(\.id))
         testCases = Dictionary(uniqueKeysWithValues: files.filter(\.isTest).map { ($0.id, $0.tests) }).filter { !$0.value.isEmpty }
         testCode = []
         // A test file with no recognizable tests has no summary to show, so it stays hidden as before.
@@ -160,6 +163,7 @@ final class Review {
         attempt {
             let value = !viewed.contains(file.id)
             try Reviews.mark(file, source: source, reviewed: value)
+            changedSinceReview.remove(file.id)
             if value { viewed.insert(file.id); folded.insert(file.id) }
             else { viewed.remove(file.id); folded.remove(file.id) }
         }
@@ -238,6 +242,18 @@ final class Review {
         assistant.messages = old.assistant.messages
         viewer = old.viewer
         var notes = old.draft.comments
+        // Marks made before a pull request's reviews were kept by its URL are only under the old commits.
+        for file in files where !viewed.contains(file.id) && !changedSinceReview.contains(file.id) {
+            guard let digest = file.changeDigest,
+                  let before = old.files.first(where: { $0.path == file.path }), old.viewed.contains(before.id) else { continue }
+            if before.changeDigest == digest {
+                try? Reviews.mark(file, source: source, reviewed: true)
+                viewed.insert(file.id)
+                folded.insert(file.id)
+            } else {
+                changedSinceReview.insert(file.id)
+            }
+        }
         if let open = old.composer, !open.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
            !notes.contains(where: { $0.id == open.id }) {
             notes.append(open)
@@ -254,8 +270,13 @@ final class Review {
             draft.summary += (draft.summary.isEmpty ? "" : "\n\n") + "Drafts whose lines changed:\n" + kept
         }
         save()
-        receipt = lost.isEmpty ? "Showing the latest commits"
-            : "Showing the latest commits. \(lost.count) \(lost.count == 1 ? "draft" : "drafts") moved to the review summary"
+        var report = ["Showing the latest commits"]
+        if !old.viewed.isEmpty {
+            report.append(changedSinceReview.isEmpty ? "Your reviewed files are unchanged"
+                : "\(changedSinceReview.count) reviewed \(changedSinceReview.count == 1 ? "file" : "files") changed")
+        }
+        if !lost.isEmpty { report.append("\(lost.count) \(lost.count == 1 ? "draft" : "drafts") moved to the review summary") }
+        receipt = report.joined(separator: ". ")
     }
     func add(_ note: Note) {
         var updated = note

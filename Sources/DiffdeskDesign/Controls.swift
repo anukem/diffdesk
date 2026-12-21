@@ -48,12 +48,15 @@ package struct FileHeader: View {
     @Binding var reviewed: Bool
     /// For a test file with a test summary: whether it shows code instead.
     let code: Binding<Bool>?
+    /// Whether the file's change is different from the one you marked reviewed.
+    let changed: Bool
 
-    package init(file: Change, folded: Binding<Bool>, reviewed: Binding<Bool>, code: Binding<Bool>? = nil) {
+    package init(file: Change, folded: Binding<Bool>, reviewed: Binding<Bool>, code: Binding<Bool>? = nil, changed: Bool = false) {
         self.file = file
         _folded = folded
         _reviewed = reviewed
         self.code = code
+        self.changed = changed
     }
     package var body: some View {
         HStack(spacing: 10) {
@@ -69,6 +72,11 @@ package struct FileHeader: View {
                             .background(.primary.opacity(0.05), in: Capsule())
                     }
                     if file.status == "renamed" { Text("from \(file.before ?? "")").foregroundStyle(.secondary) }
+                    if changed {
+                        Text("Changed since review").foregroundStyle(.orange).padding(.horizontal, 6).padding(.vertical, 3)
+                            .background(.orange.opacity(0.12), in: Capsule())
+                            .help("You marked this file reviewed at earlier commits. Its change is different now.")
+                    }
                     Spacer()
                 }.contentShape(Rectangle())
             }.buttonStyle(.hover).lineLimit(1).help(file.path)

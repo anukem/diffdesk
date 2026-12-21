@@ -196,7 +196,10 @@ for review and a menu to send it back to draft.
 
 When commits are pushed to a PR you have open, a New commits button appears in
 the toolbar. It reloads the diff at the newest commit and keeps your drafts on
-their lines; a draft whose line changed moves into the review summary. Commit filters are read-only. Edit
+their lines; a draft whose line changed moves into the review summary.
+A file you marked reviewed stays reviewed when its own change is the same after
+new commits or a rebase. One whose change differs is unmarked and labelled
+Changed since review. Commit filters are read-only. Edit
 before annotating: local notes do not follow edits.
 
 Click a line number, or drag across several within a hunk, and choose Add to

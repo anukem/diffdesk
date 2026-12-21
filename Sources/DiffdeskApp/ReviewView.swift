@@ -402,7 +402,7 @@ struct ReviewView: View {
             if $0 { review.testCode.insert(file.id) } else { review.testCode.remove(file.id) }
             review.folded.remove(file.id)
             changed()
-        }))
+        }), changed: review.changedSinceReview.contains(file.id))
     }
 
     private var diff: some View {

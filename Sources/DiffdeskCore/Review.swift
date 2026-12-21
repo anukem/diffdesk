@@ -128,12 +128,29 @@ package struct Reviews: Codable {
         guard data.schemaVersion == 1 else { throw Failure("Unknown review state version") }
         return data
     }
+    /// A pull request's marks are also kept under its URL, by what each file's change does. Marks kept under
+    /// the commit range are lost on every push, since the range names the commits.
+    private static func pullKey(_ source: Source) -> String? {
+        source.pull.map { key(["pull", $0.url]) }
+    }
     package func contains(_ file: Change, source: Source) -> Bool {
-        sources[Self.key(source)]?[Self.key([file.before, file.after])]?.fingerprint == file.fingerprint
+        let name = Self.key([file.before, file.after])
+        if sources[Self.key(source)]?[name]?.fingerprint == file.fingerprint { return true }
+        guard let pull = Self.pullKey(source), let digest = file.changeDigest else { return false }
+        return sources[pull]?[name]?.fingerprint == digest
+    }
+    /// Whether you reviewed this file at earlier commits and its change is different now.
+    package func changedSinceReview(_ file: Change, source: Source) -> Bool {
+        guard let pull = Self.pullKey(source), let mark = sources[pull]?[Self.key([file.before, file.after])] else { return false }
+        return mark.fingerprint != file.changeDigest
     }
     package static func mark(_ file: Change, source: Source, reviewed: Bool) throws {
         var state = try load()
         let mark = Mark(fingerprint: file.fingerprint, reviewedAt: Date.now.ISO8601Format())
+        if let pull = pullKey(source) {
+            let kept = file.changeDigest.map { Mark(fingerprint: $0, reviewedAt: mark.reviewedAt) }
+            state.sources[pull, default: [:]][key([file.before, file.after])] = reviewed ? kept : nil
+        }
         state.sources[key(source), default: [:]][key([file.before, file.after])] = reviewed ? mark : nil
         try JSONEncoder().encode(state).write(to: Session.home.appending(path: "review-state.json"), options: .atomic)
     }
