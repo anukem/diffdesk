@@ -88,10 +88,15 @@ package struct DescriptionText: View {
         var code: [String] = []
         let all = markdown.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map(String.init)
         var index = 0
+        // Whether the block before this line is a paragraph it continues: GitHub keeps a single line
+        // break inside a paragraph as a line break, not as a new paragraph.
+        var open = false
         while index < all.count {
             let raw = all[index]
             let line = raw.trimmingCharacters(in: .whitespaces)
             index += 1
+            let continues = open
+            open = false
             if let marker = fence {
                 if line == marker {
                     result.append((code.joined(separator: "\n"), true, false))
@@ -109,7 +114,13 @@ package struct DescriptionText: View {
                 }
                 result.append((rows.joined(separator: "\n"), false, true))
             } else if !line.isEmpty {
-                result.append((line, false, false))
+                let plain = line.wholeMatch(of: #/#{1,6}\s+.+|---|\*\*\*|[-*] .+|>.*/#) == nil
+                if plain, continues, !result.isEmpty {
+                    result[result.count - 1].0 += "\n" + line
+                } else {
+                    result.append((line, false, false))
+                }
+                open = plain
             }
         }
         if !code.isEmpty { result.append((code.joined(separator: "\n"), true, false)) }

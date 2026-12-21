@@ -61,7 +61,8 @@ package struct Pull: Codable, Identifiable, Equatable {
     }
 
     package var descriptionMarkdown: String {
-        (body ?? "").replacing(#/(?s)<!--\s*devin-bot-banner-begin\s*-->.*?<!--\s*devin-bot-banner-end\s*-->/#, with: "")
+        // Devin adds marked blocks to a description: a banner, a review badge. They are not part of what the author wrote.
+        (body ?? "").replacing(#/(?s)<!--\s*(devin-[\w-]+?)-begin\s*-->.*?<!--\s*\1-end\s*-->/#, with: "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
     /// Whether the pull request is approved or has changes requested. GitHub's own decision is blank when the

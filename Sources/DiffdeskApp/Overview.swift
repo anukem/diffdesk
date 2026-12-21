@@ -62,8 +62,11 @@ struct Overview<DiscussionContent: View>: View {
             } else if tab == "Discussion" || pull == nil {
                 discussion(feed)
             } else {
-                DescriptionText(markdown: pull?.descriptionMarkdown ?? "", size: 13)
-                    .environment(\.interfaceSize, space.scaled(13))
+                let description = pull?.descriptionMarkdown ?? ""
+                Group {
+                    // A description can hold HTML and comments, which the discussion renderer turns into Markdown.
+                    if description.isEmpty { DescriptionText(markdown: "", size: 13) } else { DiscussionBody(description) }
+                }.environment(\.interfaceSize, space.scaled(13))
             }
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
