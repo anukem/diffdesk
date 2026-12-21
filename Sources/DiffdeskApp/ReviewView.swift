@@ -19,6 +19,7 @@ struct ReviewView: View {
     @State private var themesOpen = false
     @FocusState private var findFocus: Bool
     @AppStorage("night") private var night = false
+    @AppStorage("splitDiff") private var split = false
     @State private var toast: String?
 
     var body: some View {
@@ -242,6 +243,9 @@ struct ReviewView: View {
                     finding.toggle()
                     if finding { review.overview = false; findFocus = true } else { review.query = "" }
                 } label: { Icon(finding ? "xmark" : "magnifyingglass") }.keyboardShortcut("f")
+                Button { split.toggle(); review.overview = false } label: {
+                    Icon(split ? "rectangle.split.2x1.fill" : "rectangle.split.2x1")
+                }.help(split ? "Show unified diff" : "Show old and new side by side")
                 Button { notesOpen.toggle() } label: {
                     Icon("bubble.left")
                         .overlay(alignment: .topTrailing) {

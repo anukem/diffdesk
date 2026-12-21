@@ -16,6 +16,7 @@ enum DiffTests {
         try testAliases()
         testCases()
         testReadingOrder()
+        testPairs()
         try testDependencies()
         testHighlights()
         testThreadPreviewExtraction()
@@ -344,6 +345,30 @@ enum DiffTests {
         let cycle = Source.readingOrder(Change.parse(loop)).map(\.name)
         precondition(cycle == ["A.kt", "B.kt", "C.kt"], "\(cycle)")
         print("Passed reading order checks")
+    }
+
+    static func testPairs() {
+        let patch = """
+            diff --git a/a.kt b/a.kt
+            --- a/a.kt
+            +++ b/a.kt
+            @@ -1,7 +1,7 @@
+             keep
+            -old one
+            -old two
+            -old three
+            +new one
+             middle
+            +added
+            -gone
+            +back
+            +extra
+             end
+            """
+        let pairs = Change.parse(patch)[0].hunks[0].pairs.map { "\($0.old?.text ?? "·")|\($0.new?.text ?? "·")" }
+        precondition(pairs == ["keep|keep", "old one|new one", "old two|·", "old three|·", "middle|middle",
+                               "·|added", "gone|back", "·|extra", "end|end"], "\(pairs)")
+        print("Passed side-by-side pairing checks")
     }
 
     static func testAliases() throws {

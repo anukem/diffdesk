@@ -5,10 +5,13 @@ import SwiftUI
 private final class LineFrames {
     var bounds: [String: CGRect] = [:]
 
-    func rows(to y: CGFloat, in hunk: Hunk, from fallback: Row) -> ArraySlice<Row> {
+    /// Side by side, a removed line and an added line share a height, so a drag stays on the side it began.
+    func rows(to y: CGFloat, in hunk: Hunk, from fallback: Row, split: Bool) -> [Row] {
         var nearest = fallback
         var distance = CGFloat.infinity
-        for row in hunk.rows where row.number > 0 {
+        let other = fallback.kind == "deletion" ? "addition" : "deletion"
+        let allowed = { (row: Row) in !split || row.kind != other }
+        for row in hunk.rows where row.number > 0 && allowed(row) {
             guard let frame = bounds[row.id] else { continue }
             if frame.minY <= y && y < frame.maxY { nearest = row; break }
             let gap = min(abs(y - frame.minY), abs(y - frame.maxY))
@@ -16,7 +19,7 @@ private final class LineFrames {
         }
         guard let a = hunk.rows.firstIndex(where: { $0.id == fallback.id }),
               let b = hunk.rows.firstIndex(where: { $0.id == nearest.id }) else { return [fallback] }
-        return hunk.rows[min(a,b)...max(a,b)]
+        return hunk.rows[min(a,b)...max(a,b)].filter(allowed)
     }
 }
 
@@ -36,6 +39,9 @@ struct FileBody: View {
         var ends: Set<String> = []
     }
     @State private var pendingRows: [Row] = []
+    @AppStorage("splitDiff") private var split = false
+    /// A file that is all new or all removed has nothing to put on the other side.
+    private var sideBySide: Bool { split && file.before != nil && file.after != nil }
 
     var body: some View {
         if review.folded.contains(file.id) {
@@ -58,18 +64,56 @@ struct FileBody: View {
                 } ?? false
                 let scope = hunk.scope.isEmpty || shown ? nil : hunk.scope
                 if from < hunk.start {
-                    gap(hunk.id, from, hunk.start, scope: scope)
+                    gap(hunk.id, from, hunk.start, scope: scope, shift: hunk.start - hunk.oldStart)
                 } else if let scope {
                     scopeLabel(scope)
                 }
-                ForEach(hunk.rows) { row in
-                    if !row.raw.isEmpty {
-                        line(row, hunk)
-                            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("diffRows")) } action: {
-                                frames.bounds[row.id] = $0
+                if sideBySide {
+                    ForEach(hunk.pairs) { pair in
+                        HStack(alignment: .top, spacing: 0) {
+                            if let old = pair.old {
+                                // An unchanged line is live on the right only, so its handle and anchor exist once.
+                                if pair.new?.id == old.id { half(line(old, nil, number: old.old)) } else { half(tracked(old, hunk)) }
+                            } else {
+                                blank
                             }
-                            .onDisappear { frames.bounds[row.id] = nil }
-                            .id(row.id)
+                            Color.primary.opacity(0.1).frame(width: 1)
+                            if let new = pair.new { half(tracked(new, hunk)) } else { blank }
+                        }.fixedSize(horizontal: false, vertical: true)
+                        if let old = pair.old, pair.new?.id != old.id { attachments(old) }
+                        if let new = pair.new { attachments(new) }
+                    }
+                } else {
+                    ForEach(hunk.rows) { row in
+                        if !row.raw.isEmpty {
+                            tracked(row, hunk)
+                            attachments(row)
+                        }
+                    }
+                }
+            }
+            if let last = file.hunks.last, file.after != nil, file.before != nil, review.source.repoRoot != nil {
+                gap(file.id + "-end", last.start + last.count, nil, shift: last.start + last.count - last.oldStart - last.oldCount)
+            }
+        }
+    }
+    private func half(_ content: some View) -> some View {
+        content.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).background(.background)
+    }
+    private var blank: some View {
+        Color.primary.opacity(0.035).frame(maxWidth: .infinity, minHeight: size + 7, maxHeight: .infinity).background(.background)
+    }
+    /// A diff row that scrolling and drag selection can find.
+    private func tracked(_ row: Row, _ hunk: Hunk) -> some View {
+        line(row, hunk)
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("diffRows")) } action: {
+                frames.bounds[row.id] = $0
+            }
+            .onDisappear { frames.bounds[row.id] = nil }
+            .id(row.id)
+    }
+    /// Threads, the composer and drafts anchored to a row.
+    @ViewBuilder private func attachments(_ row: Row) -> some View {
                         if review.commit == nil {
                             ForEach(review.threads.filter { $0.path == file.path && $0.matches(row) }) { thread in
                                 Discussion(review: review, thread: thread, inline: true)
@@ -95,13 +139,6 @@ struct FileBody: View {
                                 }.buttonStyle(.hover(radius: 8)).padding(8).background(.background)
                             }
                         }
-                    }
-                }
-            }
-            if let last = file.hunks.last, file.after != nil, file.before != nil, review.source.repoRoot != nil {
-                gap(file.id + "-end", last.start + last.count, nil)
-            }
-        }
     }
     private func scopeLabel(_ scope: String) -> some View {
         Text(scope).codeFont(10).foregroundStyle(.secondary)
@@ -109,12 +146,13 @@ struct FileBody: View {
     }
     /// `scope` names the function around the lines below the bar. It sits above the lines expanded
     /// toward the next change, because those lines are inside that function too.
-    @ViewBuilder func gap(_ key: String, _ from: Int, _ until: Int?, scope: String? = nil) -> some View {
+    /// `shift` is how far new line numbers run ahead of old ones here, for the old side of a side-by-side view.
+    @ViewBuilder func gap(_ key: String, _ from: Int, _ until: Int?, scope: String? = nil, shift: Int = 0) -> some View {
         let context = review.expanded[key]
         // Unknown until the file is read, when the gap runs to the end of the file.
         let hidden = context?.hidden ?? until.map { $0 - from }
         let first = max(1, from)
-        if let rows = context?.top { ForEach(rows) { row in line(row, nil) } }
+        if let rows = context?.top { ForEach(rows) { row in unchanged(row, shift) } }
         HStack(spacing: 14) {
             // Nothing sits above the first gap or below the last one to continue from.
             if hidden != 0, from > 1 { steps(key, first, until, hidden, above: false) }
@@ -139,7 +177,19 @@ struct FileBody: View {
             .buttonStyle(.hover(radius: 4)).disabled(review.source.repoRoot == nil || file.after == nil)
             .foregroundStyle(.secondary).background(.background)
         if let scope { scopeLabel(scope) }
-        if let rows = context?.bottom { ForEach(rows) { row in line(row, nil) } }
+        if let rows = context?.bottom { ForEach(rows) { row in unchanged(row, shift) } }
+    }
+    /// A line shown from outside the diff: once in a unified view, on both sides side by side.
+    @ViewBuilder private func unchanged(_ row: Row, _ shift: Int) -> some View {
+        if sideBySide {
+            HStack(alignment: .top, spacing: 0) {
+                half(line(row, nil, number: row.number - shift))
+                Color.primary.opacity(0.1).frame(width: 1)
+                half(line(row, nil))
+            }.fixedSize(horizontal: false, vertical: true)
+        } else {
+            line(row, nil)
+        }
     }
     /// Buttons that show 5, 10 or 20 more lines: below the hunk above, or above the hunk below.
     @ViewBuilder private func steps(_ key: String, _ from: Int, _ until: Int?, _ hidden: Int?, above: Bool) -> some View {
@@ -179,13 +229,13 @@ struct FileBody: View {
         review.assistant.attach(path: file.path, rows: rows)
     }
 
-    @ViewBuilder private func gutter(_ row: Row, _ hunk: Hunk?, tint: Color) -> some View {
+    @ViewBuilder private func gutter(_ row: Row, _ hunk: Hunk?, tint: Color, number shown: Int? = nil) -> some View {
         let interactive = hunk != nil && row.number > 0
         let handle = interactive && (gutterHover == row.id || selection.ends.contains(row.id) || review.rangeStart?.id == row.id
             || pendingRows.first?.id == row.id || pendingRows.last?.id == row.id)
         let side = min(size + 5, 16)
         let number = HStack(spacing: 0) {
-            Text(row.number == 0 ? "" : String(row.number)).frame(width: 38, alignment: .trailing)
+            Text(row.number == 0 ? "" : String(shown ?? row.number)).frame(width: 38, alignment: .trailing)
                 .foregroundStyle(handle ? Color.blue : palette.paper ? Color.primary.opacity(0.32) : Color.secondary)
             ZStack {
                 if handle {
@@ -202,11 +252,11 @@ struct FileBody: View {
                 }
                 .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("diffRows"))
                 .updating($selection) { value, selected, _ in
-                    let rows = frames.rows(to: value.location.y, in: hunk, from: row)
+                    let rows = frames.rows(to: value.location.y, in: hunk, from: row, split: sideBySide)
                     selected = Drag(ids: Set(rows.map(\.id)), ends: Set([rows.first?.id, rows.last?.id].compactMap { $0 }))
                 }
                 .onEnded { value in
-                    let rows = Array(frames.rows(to: value.location.y, in: hunk, from: row))
+                    let rows = frames.rows(to: value.location.y, in: hunk, from: row, split: sideBySide)
                     if NSEvent.modifierFlags.contains(.option) || review.commit != nil {
                         attach(rows)
                     } else if rows.count == 1 {
@@ -237,14 +287,15 @@ struct FileBody: View {
         } else { number }
     }
 
-    private func line(_ row: Row, _ hunk: Hunk?) -> some View {
+    /// `number` replaces the line number, for the old side's copy of an unchanged line.
+    private func line(_ row: Row, _ hunk: Hunk?, number: Int? = nil) -> some View {
         let tint: Color = row.kind == "addition" ? Color(red: 0.03, green: 0.82, blue: 0.44) : row.kind == "deletion" ? .red : .clear
         let focused = review.currentHit == row.id
         let selected = selection.ids.contains(row.id) || review.rangeStart?.id == row.id || pendingRows.contains { $0.id == row.id }
         let editable = review.source.editable && row.new != nil && hunk != nil
         return HStack(alignment: .top, spacing: 0) {
             HStack(spacing: 0) {
-                gutter(row, hunk, tint: tint)
+                gutter(row, hunk, tint: tint, number: number)
             }.frame(minHeight: size + 7).background {
                 if file.status == "added" {
                     Color.green.opacity(0.08)
@@ -256,7 +307,7 @@ struct FileBody: View {
                         Button("Add Line to Chat") { attach([row]) }
                     }
                 }
-            if review.edit?.id == row.id {
+            if review.edit?.id == row.id, hunk != nil {
                 TextField("Code", text: $review.replacement, axis: .vertical).textFieldStyle(.plain)
                 Button("Cancel") { review.edit = nil }
                 Button("Save") { review.saveEdit(file, row) }.keyboardShortcut("s")

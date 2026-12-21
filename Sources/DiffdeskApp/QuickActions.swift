@@ -12,6 +12,7 @@ struct QuickActions: View {
     @State private var loadError: String?
     @FocusState private var focused: Bool
     @AppStorage("night") private var night = false
+    @AppStorage("splitDiff") private var split = false
 
     private struct Item: Identifiable {
         let title: String
@@ -108,6 +109,11 @@ struct QuickActions: View {
         let typed = words.map { $0.lowercased() }
         if let last = typed.last, let number = Int(last.drop { $0 == "#" }), number > 0,
            typed.dropLast().allSatisfy({ ["open", "pr"].contains($0) }) {
+        actions.append(Item(split ? "Unified diff" : "Side-by-side diff", "rectangle.split.2x1", split ? "One column" : "Old on the left, new on the right") {
+            split.toggle()
+            review.reader.close()
+            review.overview = false
+        })
             return [Item("Open PR #\(number)", "arrow.triangle.pull", "↩") { space.open(number: number) }] + found
         }
         let hint = Item("Open PR…", "arrow.triangle.pull", "Type a number") {

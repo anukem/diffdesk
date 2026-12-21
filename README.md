@@ -62,6 +62,10 @@ reviewed commit), not an LSP. Results can include unrelated names or miss
 overloads. Word highlights compare adjacent edits; move links match unique
 unchanged lines within a file.
 
+The split button in the toolbar, or Side-by-side diff in Quick Actions, puts the
+old code on the left and the new code on the right. Files that are entirely
+new or deleted stay in one column. The choice is remembered.
+
 Files appear in reading order, not path order: a file comes after the changed
 files it uses, and test files come last. The order is worked out from names in
 the diff, so files that do not mention each other keep Git's order.

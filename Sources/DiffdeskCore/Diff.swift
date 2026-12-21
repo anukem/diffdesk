@@ -33,6 +33,40 @@ package struct Hunk: Identifiable {
     package let oldStart, oldCount, start, count: Int
     package var rows: [Row] = []
     package var scope: String { header.components(separatedBy: "@@").last?.trimmingCharacters(in: .whitespaces) ?? "" }
+
+    /// One line of a side-by-side diff: the old row, the new row, or the same unchanged row on both sides.
+    package struct Pair: Identifiable {
+        package let old, new: Row?
+        package var id: String { "\(old?.id ?? "")|\(new?.id ?? "")" }
+    }
+
+    /// Rows lined up for a side-by-side view. A run of removed lines sits beside the added lines
+    /// that follow it, first with first, and the longer run continues beside blanks.
+    package var pairs: [Pair] {
+        var result: [Pair] = [], removed: [Row] = [], added: [Row] = []
+        func flush() {
+            for i in 0..<max(removed.count, added.count) {
+                result.append(Pair(old: i < removed.count ? removed[i] : nil, new: i < added.count ? added[i] : nil))
+            }
+            removed = []
+            added = []
+        }
+        for row in rows {
+            switch row.kind {
+            case "deletion":
+                // Removed lines after added ones start a new change.
+                if !added.isEmpty { flush() }
+                removed.append(row)
+            case "addition": added.append(row)
+            case "context":
+                flush()
+                result.append(Pair(old: row, new: row))
+            default: break
+            }
+        }
+        flush()
+        return result
+    }
 }
 
 /// A test that a change adds, removes or edits, for summarizing a test file without its code.
