@@ -183,7 +183,9 @@ Click a reaction to toggle yours, or the face icon to add one.
 Deleting, resolving, reviewing and merging ask for confirmation. New range
 notes publish both endpoints. Resolved
 threads start collapsed. Thread history loads up to 100 comments per thread.
-Reopen a PR to refresh its revision. Commit filters are read-only. Edit
+When commits are pushed to a PR you have open, a New commits button appears in
+the toolbar. It reloads the diff at the newest commit and keeps your drafts on
+their lines; a draft whose line changed moves into the review summary. Commit filters are read-only. Edit
 before annotating: local notes do not follow edits.
 
 Drag across line numbers within a hunk and choose Add to Chat or Comment.

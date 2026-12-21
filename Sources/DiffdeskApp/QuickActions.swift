@@ -89,6 +89,10 @@ struct QuickActions: View {
             actions.append(Item("Open repository file", "folder", "⌘O") { space.palette = .repository })
         }
         if let pull = review.source.pull {
+            actions.append(Item("Refresh pull request", "arrow.clockwise", review.outdated ? "New commits" : "Load the latest commits") {
+                review.reader.close()
+                space.reload(review)
+            })
             if pull.state == "OPEN", review.commit == nil, !review.posting, !review.published {
                 actions.append(Item("Approve PR", "checkmark.circle", "#\(pull.number)") {
                     review.pending = .review("APPROVE", review.draft)

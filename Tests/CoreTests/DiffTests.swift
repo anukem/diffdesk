@@ -20,6 +20,7 @@ enum DiffTests {
         testClaudeStream()
         testPairs()
         testMarkdownTable()
+        testMovedNotes()
         try testDependencies()
         testHighlights()
         testThreadPreviewExtraction()
@@ -372,6 +373,29 @@ enum DiffTests {
         precondition(pairs == ["keep|keep", "old one|new one", "old two|·", "old three|·", "middle|middle",
                                "·|added", "gone|back", "·|extra", "end|end"], "\(pairs)")
         print("Passed side-by-side pairing checks")
+    }
+
+    static func testMovedNotes() {
+        func patch(_ lines: [String]) -> [Change] {
+            Change.parse("diff --git a/a.kt b/a.kt\n--- a/a.kt\n+++ b/a.kt\n@@ -1,3 +1,\(lines.count) @@\n" + lines.joined(separator: "\n") + "\n")
+        }
+        let before = patch([" keep", "-gone", "+val a = 1", "+val b = 2", " end"])
+        let hunk = before[0].hunks[0]
+        let added = Note(file: before[0], hunk: hunk, row: hunk.rows[3])
+        let removed = Note(file: before[0], hunk: hunk, row: hunk.rows[1])
+        let range = Note(file: before[0], hunk: hunk, row: hunk.rows[3], start: hunk.rows[2])
+        precondition(added.anchor.newLineNumber == 3 && removed.anchor.side == "old" && range.anchor.startLine == 2)
+
+        let after = patch([" keep", "-gone", "+// new", "+val a = 1", "+val b = 2", "+val b = 2", " end"])
+        let moved = added.moved(to: after)!
+        precondition(moved.anchor.newLineNumber == 4 && moved.anchor.lineId == after[0].hunks[0].rows[4].id && moved.id == added.id)
+        let stayed = removed.moved(to: after)!
+        precondition(stayed.anchor.oldLineNumber == 2 && stayed.anchor.side == "old" && stayed.anchor.newLineNumber == nil)
+        let shifted = range.moved(to: after)!
+        precondition(shifted.anchor.startLine == 3 && shifted.anchor.newLineNumber == 4)
+        precondition(added.moved(to: patch([" keep", "+val a = 1", " end"])) == nil)
+        precondition(added.moved(to: Change.parse("diff --git a/b.kt b/b.kt\n--- a/b.kt\n+++ b/b.kt\n@@ -1 +1 @@\n+val b = 2\n")) == nil)
+        print("Passed draft re-anchoring checks")
     }
 
     static func testMarkdownTable() {

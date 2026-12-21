@@ -288,11 +288,13 @@ package struct Remote {
     }
 
     /// Does the slow part of opening a pull request: its details, any missing commits, and the diff.
-    package func prepare(_ number: Int, listing: Pull? = nil, expectedURL: String? = nil, cache: ReviewCache? = nil) throws -> Prepared {
+    /// `latest` skips the saved details, to pick up commits pushed since they were read.
+    package func prepare(_ number: Int, listing: Pull? = nil, expectedURL: String? = nil, cache: ReviewCache? = nil,
+                         latest: Bool = false) throws -> Prepared {
         let cache = cache ?? ReviewCache(root: root)
         let key = "pr-\(number)"
         let pull: Pull
-        if let cached: Pull = cache?.read(key, maxAge: 120),
+        if !latest, let cached: Pull = cache?.read(key, maxAge: 120),
            listing == nil || (listing?.url == cached.url && listing?.updatedAt == cached.updatedAt) {
             pull = cached
         } else {

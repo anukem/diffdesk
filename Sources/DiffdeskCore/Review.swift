@@ -56,6 +56,36 @@ package struct Note: Codable, Identifiable {
     }
 }
 
+extension Note {
+    /// The note on a newer diff of the same pull request, or nil when its line is no longer there.
+    /// It lands on the nearest line of the same file and side with the same text.
+    package func moved(to files: [Change]) -> Note? {
+        let text = context.line.split(separator: "\n", omittingEmptySubsequences: false).last.map(String.init) ?? ""
+        let old = anchor.side == "old"
+        let was = (old ? anchor.oldLineNumber : anchor.newLineNumber) ?? 0
+        var best: (file: Change, hunk: Hunk, row: Row, distance: Int)?
+        for file in files where file.path == anchor.path {
+            for hunk in file.hunks {
+                for row in hunk.rows where row.text == text && row.kind != (old ? "addition" : "deletion") {
+                    guard let number = old ? row.old : row.new else { continue }
+                    if best == nil || abs(number - was) < best!.distance { best = (file, hunk, row, abs(number - was)) }
+                }
+            }
+        }
+        guard let best else { return nil }
+        var note = self
+        let now = (old ? best.row.old : best.row.new) ?? was
+        note.anchor.fileId = best.file.id
+        note.anchor.lineId = best.row.id
+        note.anchor.oldLineNumber = best.row.old
+        note.anchor.newLineNumber = old ? nil : best.row.new
+        // A range keeps its length. Its first line is not checked against the new diff.
+        if let start = anchor.startLine { note.anchor.startLine = start + now - was }
+        note.context.hunkHeader = best.hunk.header
+        return note
+    }
+}
+
 package struct Draft: Codable {
     package var schemaVersion = "1.0", sessionId: String, savedAt = Date.now.ISO8601Format()
     package var summary = "", comments: [Note] = []

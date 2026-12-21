@@ -48,7 +48,7 @@ enum GitHubAction: Identifiable {
             return
         }
         guard let sha = pull.headRefOid, try Remote(root).detail(pull.number).headRefOid == sha else {
-            throw Failure("The PR changed. Reopen it before posting.")
+            throw Failure("New commits were pushed to this pull request. Refresh it with the button in the toolbar, then post again.")
         }
         switch self {
         case .review(let event, let draft):
@@ -106,7 +106,11 @@ extension Review {
         defer { posting = false }
         do {
             try await Task.detached { try GitHubAction.comment(note).perform(pull, root: root) }.value
-        } catch { return error.localizedDescription }
+        } catch {
+            // The usual reason is new commits, so check now and offer Refresh without waiting for the next poll.
+            Task { await refreshPull() }
+            return error.localizedDescription
+        }
         if draft.comments.contains(where: { $0.id == note.id }) {
             draft.comments.removeAll { $0.id == note.id }
             save()
@@ -134,10 +138,12 @@ extension Review {
     func refreshPull() async {
         guard let pull = source.pull, let root = source.repoRoot,
               var fresh = try? await Task.detached(operation: { try Remote(root).detail(pull.number) }).value else { return }
+        // Saved as GitHub has it, so opening or refreshing the pull request gets the new commits.
+        cache?.save(fresh, as: "pr-\(pull.number)")
+        latestHead = fresh.headRefOid
         fresh.headRefOid = pull.headRefOid
         fresh.baseRefOid = pull.baseRefOid
         if fresh != pull { source.pull = fresh }
-        cache?.save(fresh, as: "pr-\(pull.number)")
     }
     func perform(_ action: GitHubAction) {
         guard let pull = source.pull, let root = source.repoRoot, !posting else { return }
@@ -160,7 +166,10 @@ extension Review {
                 await reloadReviewers()
                 await reloadThreads()
                 acted?()
-            } catch { self.error = error.localizedDescription }
+            } catch {
+                self.error = error.localizedDescription
+                await refreshPull()
+            }
         }
     }
 }

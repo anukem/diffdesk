@@ -218,6 +218,15 @@ struct ReviewView: View {
                     }
                 }.fixedSize()
                 }
+                if review.outdated || review.reloading {
+                    Button { space.reload(review) } label: {
+                        IconLabel(review.reloading ? "Refreshing…" : "New commits", icon: "arrow.clockwise")
+                            .fontWeight(.medium).foregroundStyle(.white)
+                            .padding(.horizontal, 8).frame(minHeight: 20)
+                            .background(Color.blue, in: Capsule())
+                    }.buttonStyle(.hover(radius: 10, tint: .white, strength: 3)).disabled(review.reloading).fixedSize()
+                        .help("Commits were pushed after this diff was loaded. Refresh to see them. Drafts are kept.")
+                }
                 Button { filesOpen.toggle() } label: {
                     Icon("list.bullet.indent")
                 }.help("Changed files").popover(isPresented: $filesOpen) {

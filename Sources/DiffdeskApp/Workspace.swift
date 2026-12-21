@@ -359,6 +359,27 @@ final class Workspace {
             }
         }
     }
+    /// Replaces a pull request's tab with the same pull request at its newest commit, keeping drafts.
+    func reload(_ old: Review) {
+        guard let pull = old.source.pull, !old.reloading else { return }
+        old.reloading = true
+        let remote = remote, cache = cache
+        Task {
+            defer { old.reloading = false }
+            do {
+                let session = try await Task.detached { try remote.prepare(pull.number, cache: cache, latest: true).session() }.value
+                let fresh = try Review(session, cache: cache)
+                fresh.adopt(old)
+                guard let index = tabs.firstIndex(where: { $0 === old }) else { return }
+                tabs[index] = fresh
+                back = back.map { $0 === old ? fresh : $0 }
+                forward = forward.map { $0 === old ? fresh : $0 }
+                if current === old { current = fresh } else { watch(fresh) }
+            } catch {
+                old.error = error.localizedDescription
+            }
+        }
+    }
     func close(_ review: Review) {
         if let url = review.session.source.pull?.url { restoring.removeAll { $0.url == url } }
         tabs.removeAll { $0 === review }

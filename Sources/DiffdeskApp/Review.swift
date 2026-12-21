@@ -27,6 +27,11 @@ final class Review {
     var refreshAfterFetch = false
     var expandedThreads: Set<String> = []
     var pending: GitHubAction?
+    /// The pull request's newest commit on GitHub, as of the last status refresh.
+    var latestHead: String?
+    /// Whether commits were pushed after the diff on screen. Posting fails until it is refreshed.
+    var outdated: Bool { latestHead != nil && latestHead != source.pull?.headRefOid }
+    var reloading = false
     /// Your GitHub login, once read from `gh config`. Drives own-PR restrictions.
     var viewer: String?
     /// Latest reviewer states, loaded on appear, after actions, and by the refresh loop.
@@ -226,6 +231,32 @@ final class Review {
             draft.savedAt = Date.now.ISO8601Format()
             try session.save(draft, "drafts.json")
         }
+    }
+    /// Takes over from the same pull request at an older commit: drafts move to their lines in the new
+    /// diff, and a draft whose line is gone keeps its text in the review summary.
+    func adopt(_ old: Review) {
+        overview = old.overview
+        assistant.messages = old.assistant.messages
+        viewer = old.viewer
+        var notes = old.draft.comments
+        if let open = old.composer, !open.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           !notes.contains(where: { $0.id == open.id }) {
+            notes.append(open)
+        }
+        var lost: [Note] = []
+        draft.summary = old.draft.summary
+        draft.comments = notes.compactMap { note in
+            let moved = note.moved(to: files)
+            if moved == nil { lost.append(note) }
+            return moved
+        }
+        if !lost.isEmpty {
+            let kept = lost.map { "- \($0.anchor.path):\($0.anchor.label): \($0.body)" }.joined(separator: "\n")
+            draft.summary += (draft.summary.isEmpty ? "" : "\n\n") + "Drafts whose lines changed:\n" + kept
+        }
+        save()
+        receipt = lost.isEmpty ? "Showing the latest commits"
+            : "Showing the latest commits. \(lost.count) \(lost.count == 1 ? "draft" : "drafts") moved to the review summary"
     }
     func add(_ note: Note) {
         var updated = note
