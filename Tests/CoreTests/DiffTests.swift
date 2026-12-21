@@ -21,6 +21,7 @@ enum DiffTests {
         testPairs()
         testMarkdownTable()
         testMovedNotes()
+        testReviewerCandidates()
         try testDependencies()
         testHighlights()
         testThreadPreviewExtraction()
@@ -373,6 +374,17 @@ enum DiffTests {
         precondition(pairs == ["keep|keep", "old one|new one", "old two|·", "old three|·", "middle|middle",
                                "·|added", "gone|back", "·|extra", "end|end"], "\(pairs)")
         print("Passed side-by-side pairing checks")
+    }
+
+    static func testReviewerCandidates() {
+        let people = Data(#"{"data":{"repository":{"assignableUsers":{"nodes":[{"login":"ada","name":"Ada L"},{"login":"bob","name":""},{"login":"cy","name":null}]}}}}"#.utf8)
+        let teams = Data(#"{"data":{"organization":{"teams":{"nodes":[{"slug":"code-review","name":"Code Review"}]}}}}"#.utf8)
+        let found = ReviewerCandidate.parse(people: people, teams: teams, owner: "acme")
+        precondition(found.map(\.id) == ["ada", "bob", "cy", "acme/code-review"] && found.map(\.team) == [false, false, false, true])
+        precondition(found.map(\.name) == ["Ada L", nil, nil, "Code Review"])
+        let personal = ReviewerCandidate.parse(people: people, teams: Data(#"{"data":{"organization":null}}"#.utf8), owner: "ada")
+        precondition(personal.count == 3 && ReviewerCandidate.parse(people: nil, teams: nil, owner: "x").isEmpty)
+        print("Passed reviewer candidate checks")
     }
 
     static func testMovedNotes() {

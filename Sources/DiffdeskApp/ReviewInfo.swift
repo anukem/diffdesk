@@ -123,6 +123,7 @@ private struct ReviewerList: View {
     @Environment(Workspace.self) private var space
     @Environment(\.interfaceFont) private var family
     let review: Review
+    @State private var adding = false
 
     var body: some View {
         let entries = review.reviewerEntries
@@ -131,6 +132,14 @@ private struct ReviewerList: View {
                 Text("Reviewers").font(family.font(size: space.scaled(12), weight: .semibold))
                 if let entries { Text("\(entries.count)").uiFont(size: 10).foregroundStyle(.secondary) }
                 Spacer()
+                if review.source.pull?.state == "OPEN" {
+                    Button { adding = true } label: { Icon("plus", text: space.scaled(12)) }
+                        .buttonStyle(.hover).disabled(review.posting).help("Request a review")
+                        .popover(isPresented: $adding, arrowEdge: .bottom) {
+                            ReviewerPicker(review: review, taken: Set((entries ?? []).filter { $0.status == .requested }.map(\.id))) { adding = false }
+                                .environment(\.interfaceSize, space.scaled(11))
+                        }
+                }
                 Button { Task { await review.reloadReviewers() } } label: { Icon("arrow.clockwise", text: space.scaled(12)) }
                     .buttonStyle(.hover).help("Refresh reviewers")
             }.frame(minHeight: 22).padding(.bottom, 4)
@@ -173,6 +182,80 @@ private struct ReviewerList: View {
         case .commented: "bubble.left"
         case .dismissed: "minus.circle"
         }
+    }
+}
+
+/// Finds a person or team by name and requests their review.
+private struct ReviewerPicker: View {
+    let review: Review
+    /// Entries already waiting on a request, which have nothing to add.
+    let taken: Set<String>
+    let done: () -> Void
+    @State private var text = ""
+    @State private var found: [ReviewerCandidate]?
+    @State private var failure: String?
+    @FocusState private var typing: Bool
+
+    private var choices: [ReviewerCandidate] {
+        let author = review.source.pull?.author?.login.lowercased()
+        return (found ?? []).filter { candidate in
+            let key = candidate.team ? "team:\(candidate.login)" : candidate.login.lowercased()
+            return !taken.contains(key) && (candidate.team || key != author)
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            TextField("Find a person or team", text: $text).textFieldStyle(.plain).focused($typing)
+                .onSubmit { if let first = choices.first { request(first) } }
+                .padding(10)
+            Divider()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 1) {
+                    if let failure {
+                        Text(failure).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true).padding(8)
+                    } else if found == nil {
+                        ProgressView().controlSize(.small).padding(8)
+                    } else if choices.isEmpty {
+                        Text("No one to add").foregroundStyle(.secondary).padding(8)
+                    }
+                    ForEach(choices) { candidate in
+                        Button { request(candidate) } label: {
+                            HStack(spacing: 8) {
+                                if candidate.team {
+                                    Icon("person.2.fill").foregroundStyle(.secondary)
+                                } else {
+                                    Avatar(url: URL(string: "https://github.com/\(candidate.login).png?size=48"),
+                                           initials: String(candidate.login.prefix(2).uppercased()))
+                                }
+                                Text(candidate.login).fontWeight(.medium).lineLimit(1)
+                                if let name = candidate.name { Text(name).foregroundStyle(.secondary).lineLimit(1) }
+                                Spacer(minLength: 0)
+                            }.padding(.horizontal, 8).frame(minHeight: 28).contentShape(Rectangle())
+                        }.buttonStyle(.hover(radius: 5))
+                    }
+                }.padding(4)
+            }.frame(height: 230)
+        }.uiFont(size: 11).frame(width: 280)
+            .onAppear { typing = true }
+            // Waits for a pause in typing, so each keystroke is not a request to GitHub.
+            .task(id: text) {
+                guard let pull = review.source.pull, let root = review.source.repoRoot else { return }
+                if found != nil { try? await Task.sleep(for: .milliseconds(250)) }
+                guard !Task.isCancelled else { return }
+                let query = text.trimmingCharacters(in: .whitespaces)
+                do {
+                    let result = try await Task.detached { try Remote(root).reviewerCandidates(pull.repo, matching: query) }.value
+                    if !Task.isCancelled { found = result; failure = nil }
+                } catch {
+                    if !Task.isCancelled { failure = error.localizedDescription; found = [] }
+                }
+            }
+    }
+
+    private func request(_ candidate: ReviewerCandidate) {
+        review.perform(.requestReview(candidate.id))
+        done()
     }
 }
 

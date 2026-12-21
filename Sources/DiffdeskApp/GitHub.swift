@@ -20,6 +20,8 @@ extension Discussion {
 
 enum GitHubAction: Identifiable {
     case review(String, Draft), resolve(String, Bool), reply(String, String), merge(Bool), comment(Note), delete(String), react(String, String, Bool)
+    /// A login, or `org/team`.
+    case requestReview(String)
     var id: String {
         switch self {
         case .review(let event, let draft):
@@ -27,6 +29,7 @@ enum GitHubAction: Identifiable {
             let count = draft.comments.count
             return "\(verb) with \(count) inline \(count == 1 ? "comment" : "comments")"
         case .resolve(_, let resolved): return resolved ? "Reopen thread" : "Resolve thread"
+        case .requestReview(let who): return "Request review from \(who.components(separatedBy: "/").last ?? who)"
         case .reply: return "Post reply"
         case .comment: return "Post comment"
         case .delete: return "Delete comment"
@@ -39,6 +42,11 @@ enum GitHubAction: Identifiable {
         if case .delete(let id) = self {
             let query = "mutation($id:ID!){deletePullRequestReviewComment(input:{id:$id}){clientMutationId}}"
             _ = try command("gh", ["api","graphql","-f","query=\(query)","-f","id=\(id)"], root: root)
+            return
+        }
+        // A request is about the pull request, not a commit, so new commits do not block it.
+        if case .requestReview(let who) = self {
+            _ = try command("gh", ["pr","edit",pull.url,"--add-reviewer",who], root: root)
             return
         }
         if case .react(let id, let content, let remove) = self {
@@ -68,7 +76,7 @@ enum GitHubAction: Identifiable {
             payload["commit_id"] = sha
             _ = try command("gh", ["api","repos/\(pull.repo)/pulls/\(pull.number)/comments","--input","-"], root: root,
                             input: JSONSerialization.data(withJSONObject: payload))
-        case .delete, .react: break
+        case .delete, .react, .requestReview: break
         case .merge(let auto):
             _ = try command("gh", ["pr","merge",pull.url,"--squash","--match-head-commit",sha] + (auto ? ["--auto"] : []), root: root)
         }

@@ -183,6 +183,9 @@ Click a reaction to toggle yours, or the face icon to add one.
 Deleting, resolving, reviewing and merging ask for confirmation. New range
 notes publish both endpoints. Resolved
 threads start collapsed. Thread history loads up to 100 comments per thread.
+The + beside Reviewers in the Info panel requests a review from a person or a
+team you find by name.
+
 When commits are pushed to a PR you have open, a New commits button appears in
 the toolbar. It reloads the diff at the newest commit and keeps your drafts on
 their lines; a draft whose line changed moves into the review summary. Commit filters are read-only. Edit
