@@ -100,14 +100,20 @@ the inbox. Pick a review to open another tab. Open PR tabs are
 remembered per checkout and reopen on the next launch. Opening the app from the Dock
 or Finder, with no review named, reopens the review that was in front last time. The lists reload every
 minute while the sidebar is open. Reviewed by you holds open PRs you have already reviewed. To review lists personal
-requests first, then team requests, with no duplicates. GitHub returns up
-to 100 results per search (direct and combined). PR stack follows base/head
+requests first, then team requests, with no duplicates. Each of the three sections groups its pull requests under
+their authors. Every list is newest activity first. GitHub returns up
+to 100 results per search (direct and combined). Filtered listings read GitHub's search index, which lags
+minutes behind creation, so each reload also scans the live listing for your new pull requests and
+review requests the index has not caught up with. PR stack follows base/head
 branch names among up to 500 open PRs.
 
 The inbox shows one line per pull request: state icon, title, check state
-and age. Hover a row for its number. "In review" means a person, not a bot,
+and age. Hover a row for its number. Right-click copies the Graphite URL.
+"In review" means a person, not a bot,
 has reviewed. Merged and Closed start collapsed. All pull requests, Graphite
-and PR stack are in the filter menu.
+and PR stack are in the filter menu. To review has its own filters:
+a text search over titles, branches, authors and numbers, plus a menu that
+hides drafts, check states and authors.
 
 Diffdesk prepares up to 30 pull requests in the background so they open
 quickly: the current stack first, then reviews requested from you, the

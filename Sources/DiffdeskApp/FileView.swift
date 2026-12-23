@@ -314,7 +314,8 @@ struct FileBody: View {
                 Button("Save") { review.saveEdit(file, row) }.keyboardShortcut("s")
             } else {
                 Text(Syntax.paint(row.text, palette: palette, changes: review.highlights.words[row.id] ?? [], tint: tint,
-                                  links: review.source.repoRoot != nil, mark: review.trail.open ? review.trail.title : nil))
+                                  links: review.source.repoRoot != nil, mark: review.trail.open ? review.trail.title : nil,
+                                  brackets: review.delimiter?.ranges(for: row.id) ?? [], delimiters: row.id))
                     .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background {

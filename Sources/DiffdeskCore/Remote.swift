@@ -47,6 +47,8 @@ package struct Pull: Codable, Identifiable, Equatable {
     package var reviews: [ReviewPost]?
     package let isCrossRepository: Bool?
     package let additions, deletions: Int?
+    package struct ReviewRequest: Codable, Equatable { package let login, name, slug: String? }
+    package let reviewRequests: [ReviewRequest]?
     package struct Check: Codable, Equatable {
         package let name, context, conclusion, status, state: String?
         package var label: String { "\(name ?? context ?? "Check"): \(conclusion?.isEmpty == false ? conclusion! : status ?? state ?? "Pending")" }
@@ -205,7 +207,7 @@ package struct PullStatus: Codable, Equatable {
 package struct Remote {
     package let root: String
     package init(_ root: String) { self.root = root }
-    private let fields = "number,title,url,state,headRefName,baseRefName,updatedAt,reviewDecision,isDraft,isCrossRepository"
+    private let fields = "number,title,url,state,headRefName,baseRefName,updatedAt,author,reviewDecision,isDraft,isCrossRepository"
 
     func read<T: Decodable>(_ args: [String]) throws -> T {
         let result = try command("gh", args, root: root)
@@ -218,6 +220,24 @@ package struct Remote {
         async let reviewed = inbox("Reviewed")
         return try await ReviewQueue(direct: direct, combined: combined, reviewed: reviewed)
     }
+    package static func recentFirst(_ pulls: [Pull]) -> [Pull] {
+        pulls.sorted { $0.updatedAt > $1.updatedAt }
+    }
+    package struct AuthorGroup: Equatable {
+        package let author: String
+        package let pulls: [Pull]
+    }
+    /// Newest activity first within each group, groups ordered by their newest pull request.
+    package static func authorGroups(_ pulls: [Pull]) -> [AuthorGroup] {
+        var order: [String] = []
+        var grouped: [String: [Pull]] = [:]
+        for pull in recentFirst(pulls) {
+            let author = pull.author?.login ?? "Unknown author"
+            if grouped[author] == nil { order.append(author) }
+            grouped[author, default: []].append(pull)
+        }
+        return order.map { AuthorGroup(author: $0, pulls: grouped[$0] ?? []) }
+    }
     package func inbox(_ filter: String) throws -> [Pull] {
         let requests = ["Direct", "To review", "Reviewed"].contains(filter)
         var args = ["pr", "list", "--state", requests ? "open" : "all", "--limit", "100", "--json", fields + ",mergeStateStatus"]
@@ -228,7 +248,32 @@ package struct Remote {
         case "Reviewed": args += ["--search", "reviewed-by:@me -author:@me"]
         default: break
         }
-        return try read(args)
+        let list = Remote.recentFirst(try read(args))
+        guard ["Created", "Direct", "To review"].contains(filter) else { return list }
+        // Filtered queries read the search index, which can lag minutes behind creation. The unfiltered
+        // listing is live, so it supplies pull requests the index has not caught up with yet.
+        guard let me = login,
+              let fresh: [Pull] = try? read(["pr", "list", "--state", "open", "--limit", "100", "--json", fields + ",mergeStateStatus,reviewRequests"]) else { return list }
+        return Remote.merged(list, fresh: fresh, filter: filter, me: me)
+    }
+    /// Adds live pull requests missing from a search-backed listing: yours for Created, or
+    /// ones requesting your review for the request filters.
+    package static func merged(_ list: [Pull], fresh: [Pull], filter: String, me: String) -> [Pull] {
+        let known = Set(list.map(\.url))
+        let missing = fresh.filter { pull in
+            guard !known.contains(pull.url) else { return false }
+            if filter == "Created" { return pull.author?.login == me }
+            return pull.reviewRequests?.contains { $0.login == me } == true
+        }
+        return recentFirst(list + missing)
+    }
+    private static var cachedLogin: String?
+    private var login: String? {
+        if let cached = Remote.cachedLogin { return cached }
+        guard let output = try? command("gh", ["api", "user", "--jq", ".login"], root: root) else { return nil }
+        let found = output.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !found.isEmpty { Remote.cachedLogin = found }
+        return found.isEmpty ? nil : found
     }
     /// Check state and human reviews for open pull requests, keyed by URL.
     package func statuses(_ pulls: [Pull]) throws -> [String: PullStatus] {
@@ -287,7 +332,7 @@ package struct Remote {
     }
 
     package func detail(_ number: Int) throws -> Pull {
-        try read(["pr", "view", "\(number)", "--json", fields + ",body,headRefOid,baseRefOid,statusCheckRollup,mergeStateStatus,author,createdAt,comments,additions,deletions,reviews"])
+        try read(["pr", "view", "\(number)", "--json", fields + ",body,headRefOid,baseRefOid,statusCheckRollup,mergeStateStatus,createdAt,comments,additions,deletions,reviews"])
     }
     /// A pull request's revision and diff, fetched but not yet written to a session.
     package struct Prepared {

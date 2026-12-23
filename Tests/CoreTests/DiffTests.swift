@@ -1,6 +1,7 @@
 import DiffdeskCore
 import DiffdeskDesign
 import Foundation
+import SwiftUI
 
 @main
 enum DiffTests {
@@ -11,6 +12,7 @@ enum DiffTests {
         testStatuses()
         try testReactions()
         try testStack()
+        try testRecentFirst()
         try testPatch()
         try testSession()
         try testGit()
@@ -26,6 +28,8 @@ enum DiffTests {
         testChangeDigest()
         try testDependencies()
         testHighlights()
+        testProto()
+        testDelimiters()
         testThreadPreviewExtraction()
         print("Passed patch, session, Git, symbol and highlight checks")
         if CommandLine.arguments.count == 3, let number = Int(CommandLine.arguments[2]) {
@@ -115,6 +119,66 @@ enum DiffTests {
         print("Passed stack ordering, sibling, fork and cycle checks")
     }
 
+    static func testRecentFirst() throws {
+        func pull(_ number: Int, _ updatedAt: String, author: String, draft: Bool = false) throws -> Pull {
+            try JSONDecoder().decode(Pull.self, from: Data("""
+            {"number":\(number),"title":"test","url":"https://github.com/org/project/pull/\(number)",
+             "headRefName":"head","baseRefName":"main","state":"OPEN","updatedAt":"\(updatedAt)",
+             "author":{"login":"\(author)"},"isDraft":\(draft),"isCrossRepository":false}
+            """.utf8))
+        }
+        let pulls = try [
+            pull(1, "2026-12-01T10:00:00Z", author: "sam"),
+            pull(2, "2026-12-20T10:00:00Z", author: "lee", draft: true),
+            pull(3, "2026-12-10T10:00:00Z", author: "sam")
+        ]
+        precondition(Remote.recentFirst(pulls).map(\.number) == [2,3,1])
+        precondition(pulls[0].author?.login == "sam")
+        let groups = Remote.authorGroups(pulls)
+        precondition(groups.map(\.author) == ["lee", "sam"])
+        precondition(groups[1].pulls.map(\.number) == [3, 1])
+        precondition(groups[0].pulls.map(\.number) == [2])
+        func requesting(_ number: Int, _ updatedAt: String, json: String) throws -> Pull {
+            try JSONDecoder().decode(Pull.self, from: Data("""
+            {"number":\(number),"title":"test","url":"https://github.com/org/project/pull/\(number)",
+             "headRefName":"head","baseRefName":"main","state":"OPEN","updatedAt":"\(updatedAt)",
+             "author":{"login":"sam"},"isDraft":false,"isCrossRepository":false,"reviewRequests":\(json)}
+            """.utf8))
+        }
+        // A just-opened pull request missing from the search-backed list arrives through the live listing.
+        let own = try pull(4, "2026-12-21T10:00:00Z", author: "me")
+        let mine = try requesting(5, "2026-12-21T09:00:00Z", json: #"[{"login":"me"}]"#)
+        let teams = try requesting(6, "2026-12-21T08:00:00Z", json: #"[{"slug":"org/core","name":"Core"}]"#)
+        let other = try requesting(7, "2026-12-21T07:00:00Z", json: #"[{"login":"lee"}]"#)
+        let fresh = [own, mine, teams, other, pulls[1]]
+        precondition(Remote.merged(pulls, fresh: fresh, filter: "Created", me: "me").map(\.number) == [4, 2, 3, 1])
+        precondition(Remote.merged(pulls, fresh: fresh, filter: "Direct", me: "me").map(\.number) == [5, 2, 3, 1])
+        precondition(Remote.merged(pulls, fresh: fresh, filter: "To review", me: "me").map(\.number) == [5, 2, 3, 1])
+        var filter = ReviewFilter()
+        precondition(!filter.active)
+        precondition(filter.apply(pulls, statuses: [:]).map(\.number) == [1, 2, 3])
+        filter.hiddenAuthors = ["sam"]
+        precondition(filter.apply(pulls, statuses: [:]).map(\.number) == [2])
+        filter.hiddenAuthors = []
+        filter.search = "test 3"
+        precondition(filter.apply(pulls, statuses: [:]).map(\.number) == [3])
+        filter.search = "lee"
+        precondition(filter.apply(pulls, statuses: [:]).map(\.number) == [2])
+        filter.search = ""
+        filter.hiddenChecks = ["failing"]
+        let statuses = [pulls[0].url: PullStatus(checks: "FAILURE", reviewed: false),
+                        pulls[1].url: PullStatus(checks: "SUCCESS", reviewed: false),
+                        pulls[2].url: PullStatus(checks: "PENDING", reviewed: false)]
+        precondition(filter.apply(pulls, statuses: statuses).map(\.number) == [2, 3])
+        filter.hiddenChecks = ["none"]
+        precondition(ReviewFilter.checkCategory(nil) == "none")
+        precondition(ReviewFilter.checkCategory("EXPECTED") == "pending")
+        filter.hideDrafts = true
+        filter.hiddenChecks = []
+        precondition(filter.apply(pulls, statuses: statuses).map(\.number) == [1, 3])
+        print("Passed inbox sort, author grouping, live merge and review filter checks")
+    }
+
     static func testReviewers() throws {
         let data = Data("""
         {"reviewRequests":[{"login":"Sam"},{"name":"Core","slug":"org/core"}],"reviews":[
@@ -179,6 +243,82 @@ enum DiffTests {
         precondition(changed.map { (rows[2].text as NSString).substring(with: $0) } == ["new"])
     }
 
+    static func testProto() {
+        let palette = SyntaxTheme.classic.palette(dark: false)
+        func color(_ line: String, _ token: String, after: Int = 0) -> Color? {
+            let painted = Syntax.paint(line, palette: palette)
+            guard let found = line.range(of: token) else { return nil }
+            let offset = line.distance(from: line.startIndex, to: found.lowerBound)
+            let position = painted.characters.index(painted.startIndex, offsetBy: offset)
+            for run in painted.runs where run.range.contains(position) { return run.foregroundColor }
+            return nil
+        }
+        precondition(color("message GetWalletResponse {", "message") == palette.keyword)
+        precondition(color("service WalletService {", "service") == palette.keyword)
+        precondition(color("  repeated string names = 1;", "repeated") == palette.keyword)
+        precondition(color("  repeated string names = 1;", "string") == palette.type)
+        precondition(color("  int32 count = 2;", "int32") == palette.type)
+        precondition(color("  map<string, int32> entries = 3;", "map") == palette.keyword)
+        precondition(color("  rpc GetWallet(GetWalletRequest) returns (GetWalletResponse);", "rpc") == palette.keyword)
+        precondition(color("  rpc GetWallet(GetWalletRequest) returns (GetWalletResponse);", "returns") == palette.keyword)
+        precondition(color("  option java_package = \"com.example\";", "option") == palette.keyword)
+        precondition(color("// a comment", "// a comment") == palette.comment)
+        // Shared spellings without the proto shape stay uncolored in other languages.
+        precondition(color("val total = map(transform)", "map") == palette.function)
+        precondition(color("let sizes = map + count", "map") == nil)
+        precondition(color("let message = text", "message") == nil)
+        precondition(color("let option = fallback", "option") == nil)
+        print("Passed proto syntax highlighting checks")
+    }
+
+    static func testDelimiters() {
+        let file = Change.parse("""
+        --- a/main.swift
+        +++ b/main.swift
+        @@ -1,9 +1,9 @@
+         func demo() {
+        +let text = "(ignored)"
+        +// )
+        +let multi = call(
+        +  inner(
+        +    value
+        +  )
+        +)
+         end
+        """)[0]
+        let rows = file.hunks[0].rows
+        let open = rows.first { $0.text == "let multi = call(" }!
+        let close = rows.first { $0.text == ")" }!
+        let expected = [
+            DelimiterPosition(row: open.id, column: 16),
+            DelimiterPosition(row: close.id, column: 0)
+        ]
+        precondition(Delimiters.match(in: rows, row: open.id, column: 16)?.positions == expected)
+        precondition(Delimiters.match(in: rows, row: close.id, column: 0)?.positions == expected)
+        precondition(Delimiters.match(in: rows, row: rows[0].id, column: 0) == nil)
+        precondition(rows[1].text.contains("(ignored)"))
+        for ignored in ["// (", "let text = \"(\"", "/* ( */"] {
+            let closeOnly = Row(id: "close", raw: "+let unmatched = )", old: nil, new: 2)
+            let utf16 = closeOnly.text.utf16
+            let column = utf16.distance(from: utf16.startIndex, to: utf16.firstIndex(of: 41)!)
+            let ignoredRow = Row(id: "ignored", raw: "+" + ignored, old: nil, new: 1)
+            precondition(Delimiters.match(in: [ignoredRow, closeOnly], row: closeOnly.id, column: column) == nil)
+        }
+        let unicode = Row(id: "unicode", raw: "+let 😀 = ()", old: nil, new: 1)
+        let units = unicode.text.utf16
+        let column = units.distance(from: units.startIndex, to: units.firstIndex(of: 40)!)
+        precondition(Delimiters.match(in: [unicode], row: unicode.id, column: column)?.positions == [
+            DelimiterPosition(row: unicode.id, column: column),
+            DelimiterPosition(row: unicode.id, column: column + 1)
+        ])
+        var link = URLComponents()
+        link.scheme = "diffdesk"
+        link.host = "delimiter"
+        link.queryItems = [URLQueryItem(name: "row", value: "file-0:hunk-0:line-1"), URLQueryItem(name: "column", value: "16")]
+        let selection = link.url.flatMap { Delimiters.selection(in: $0) }
+        precondition(selection?.row == "file-0:hunk-0:line-1" && selection?.column == 16)
+    }
+
     static func testPatch() throws {
         let changes = Change.parse("""
         --- a/one
@@ -193,6 +333,32 @@ enum DiffTests {
         +test
         """)
         precondition(changes.map(\.path) == ["one", "NewTest.kt"])
+        let changed = Change.parse("""
+        --- a/lines
+        +++ b/lines
+        @@ -2,3 +2,3 @@
+         two
+        -old
+        +new
+         four
+        """)[0]
+        precondition(changed.oldLines(from: ["one", "two", "new", "four", "five", "six"]) == ["one", "two", "old", "four", "five", "six"])
+        let shifted = Change.parse("""
+        --- a/lines
+        +++ b/lines
+        @@ -1,3 +1,5 @@
+         a
+         b
+        +X1
+        +X2
+         c
+        @@ -4,3 +6,3 @@
+         d
+        -e
+        +Y
+         f
+        """)[0]
+        precondition(shifted.oldLines(from: ["a", "b", "X1", "X2", "c", "d", "Y", "f"]) == ["a", "b", "c", "d", "e", "f"])
         let h = changes[0].hunks[0]
         precondition(h.rows.map(\.new) == [nil,12,13])
         precondition(changes[1].isTest)

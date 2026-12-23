@@ -2,6 +2,25 @@ import AppKit
 import DiffdeskCore
 import Observation
 
+func delimiterSelection(_ notification: Notification) -> (row: String, column: Int)? {
+    guard let textView = notification.object as? NSTextView, let storage = textView.textStorage else { return nil }
+    let range = textView.selectedRange()
+    let locations: [Int]
+    if range.length == 1 {
+        locations = [range.location]
+    } else if range.length == 0 {
+        locations = [range.location - 1, range.location].filter { $0 >= 0 && $0 < storage.length }
+    } else {
+        return nil
+    }
+    for location in locations {
+        guard let value = storage.attribute(.link, at: location, effectiveRange: nil) else { continue }
+        let url = value as? URL ?? (value as? String).flatMap(URL.init)
+        if let url, let selection = Delimiters.selection(in: url) { return selection }
+    }
+    return nil
+}
+
 @MainActor @Observable
 final class Review {
     let session: Session
@@ -61,6 +80,9 @@ final class Review {
     var draft: Draft
     var composer: Note?
     var rangeStart: Row?
+    var delimiter: DelimiterMatch?
+    private var selectedDelimiter: DelimiterPosition?
+    private var delimiterContent: [String: [String]] = [:]
     var edit: Row?
     var replacement = ""
     var submitted = false
@@ -144,6 +166,9 @@ final class Review {
         expanded.removeAll()
         edit = nil
         rangeStart = nil
+        delimiter = nil
+        selectedDelimiter = nil
+        delimiterContent = [:]
         query = ""
         hits = []
         traceDependencies()
@@ -175,6 +200,17 @@ final class Review {
         if row != nil { testCode.insert(file) }
         activeFile = file
         target = row ?? file
+    }
+    /// Navigates to a symbol's line: inside the diff when the file is part of the change and the line is
+    /// visible there, so references in changed files never hide the diff. Everything else opens in the
+    /// repository viewer.
+    func navigate(_ path: String, line: Int) {
+        if let file = files.first(where: { $0.path == path }),
+           let row = (file.hunks.flatMap(\.rows) + contextRows(file)).first(where: { $0.new == line }) {
+            jump(file.id, row.id)
+        } else {
+            reader.open(path, line: line)
+        }
     }
     func search(_ direction: Int = 0) {
         if direction == 0 {
@@ -211,6 +247,66 @@ final class Review {
             }
             context.hidden = end - from - context.top.count - context.bottom.count
             expanded[key] = context
+        }
+    }
+    private func contextRows(_ file: Change) -> [Row] {
+        var rows: [Row] = []
+        for (key, context) in expanded where key == file.id + "-end" || key.hasPrefix(file.id + ":") {
+            rows += context.top + context.bottom
+        }
+        return rows
+    }
+    private func delimiterRows(_ file: Change, oldSide: Bool) -> [Row] {
+        let numbered = (file.hunks.flatMap(\.rows) + contextRows(file)).compactMap { row -> (Int, Row)? in
+            guard let number = oldSide ? row.old : row.new else { return nil }
+            return (number, row)
+        }
+        var seen: Set<Int> = []
+        var rows: [Row] = []
+        for (number, row) in numbered.sorted(by: { $0.0 < $1.0 }) where !seen.contains(number) {
+            seen.insert(number)
+            rows.append(row)
+        }
+        return rows
+    }
+    private func sourceLines(for file: Change) -> [String]? {
+        if let cached = delimiterContent[file.id] { return cached }
+        guard let text = try? source.content(file.path), text.utf8.count < 1_000_000 else { return nil }
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        delimiterContent[file.id] = lines
+        return lines
+    }
+    private func delimiterMatch(in file: Change, row: Row, column: Int) -> DelimiterMatch? {
+        let oldSide = row.new == nil
+        let visible = delimiterRows(file, oldSide: oldSide)
+        guard let number = oldSide ? row.old : row.new, let newLines = sourceLines(for: file) else {
+            return Delimiters.match(in: visible, row: row.id, column: column)
+        }
+        let lines = oldSide ? file.oldLines(from: newLines) : newLines
+        let synthetic = lines.enumerated().map { index, line in
+            Row(id: String(index + 1), raw: " " + line, old: nil, new: index + 1)
+        }
+        guard let match = Delimiters.match(in: synthetic, row: String(number), column: column) else { return nil }
+        var visibleByNumber: [Int: Row] = [:]
+        for row in visible {
+            if let line = oldSide ? row.old : row.new, visibleByNumber[line] == nil { visibleByNumber[line] = row }
+        }
+        var positions: [DelimiterPosition] = []
+        for position in match.positions {
+            guard let line = Int(position.row), let row = visibleByNumber[line] else { return nil }
+            positions.append(DelimiterPosition(row: row.id, column: position.column))
+        }
+        return DelimiterMatch(positions: positions)
+    }
+    func selectDelimiter(_ rowID: String, column: Int) {
+        let position = DelimiterPosition(row: rowID, column: column)
+        guard selectedDelimiter != position else { return }
+        selectedDelimiter = position
+        delimiter = nil
+        for file in files {
+            guard let row = (file.hunks.flatMap(\.rows) + contextRows(file)).first(where: { $0.id == rowID }) else { continue }
+            delimiter = delimiterMatch(in: file, row: row, column: column)
+            return
         }
     }
     func saveEdit(_ file: Change, _ row: Row) {

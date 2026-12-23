@@ -37,6 +37,23 @@ package struct SidebarSection: View {
     }
 }
 
+/// The small author heading inside a sidebar section, grouping the pull requests they asked you to review.
+package struct AuthorSubtitle: View {
+    let author: String
+    let count: Int
+    package init(_ author: String, count: Int) {
+        self.author = author
+        self.count = count
+    }
+    package var body: some View {
+        HStack(spacing: 4) {
+            Text(author).fontWeight(.medium)
+            Text(String(count)).monospacedDigit().foregroundStyle(.tertiary)
+        }.uiFont(size: 11).foregroundStyle(.secondary)
+            .padding(.leading, 28).padding(.top, 5).padding(.bottom, 1)
+    }
+}
+
 package struct SidebarRow: View {
     let title, icon, status: String
     let tint: Color

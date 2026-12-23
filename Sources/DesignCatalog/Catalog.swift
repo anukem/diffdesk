@@ -1,7 +1,6 @@
 import DiffdeskDesign
 import SwiftUI
 
-@main
 struct DesignCatalog: App {
     init() { registerDiffdeskFonts() }
 

@@ -129,7 +129,7 @@ struct TrailView: View {
                                 if !info.hover.isEmpty { Text(info.hover).codeFont(11).textSelection(.enabled) }
                                 if let path = info.path {
                                     Button("Definition · \((path as NSString).lastPathComponent):\(info.line)") {
-                                        review.reader.open(path, line: info.line)
+                                        review.navigate(path, line: info.line)
                                     }.buttonStyle(.link)
                                 }
                             }.padding(12)
@@ -190,7 +190,7 @@ struct TrailView: View {
         let trimmed = String(line.text.dropFirst(indent))
         if indent > 0 { code.removeSubrange(code.startIndex..<code.characters.dropFirst(indent).startIndex) }
         return HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Button(String(line.line)) { review.reader.open(line.path, line: line.line) }
+            Button(String(line.line)) { review.navigate(line.path, line: line.line) }
                 .buttonStyle(.hover).foregroundStyle(current ? Color.primary : .secondary)
                 .frame(minWidth: 35, alignment: .trailing).fixedSize()
             Text(code).fixedSize(horizontal: false, vertical: true)
@@ -201,11 +201,11 @@ struct TrailView: View {
                     }
                 }
                 .contentShape(Rectangle())
-                .onTapGesture { review.reader.open(line.path, line: line.line) }
+                .onTapGesture { review.navigate(line.path, line: line.line) }
                 .environment(\.openURL, OpenURLAction { url in
                     guard url.scheme == "diffdesk" else { return .discarded }
                     if url.lastPathComponent == trail.title {
-                        review.reader.open(line.path, line: line.line)
+                        review.navigate(line.path, line: line.line)
                     } else {
                         trail.follow(url.lastPathComponent, source: review.source)
                     }

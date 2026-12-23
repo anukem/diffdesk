@@ -28,9 +28,12 @@ struct Specimen: View {
                 VStack(alignment: .leading, spacing: 1) {
                     SidebarSection("Requested from you", icon: "tray", count: Fixtures.pulls.count, collapsed: $folded)
                     if !folded {
-                        ForEach(Fixtures.pulls) { pull in
-                            PullRow(pull: pull, selected: (selected ?? Fixtures.pulls.first?.url) == pull.url) {
-                                selected = pull.url
+                        ForEach(Remote.authorGroups(Fixtures.pulls), id: \.author) { group in
+                            AuthorSubtitle(group.author, count: group.pulls.count)
+                            ForEach(group.pulls) { pull in
+                                PullRow(pull: pull, selected: (selected ?? Fixtures.pulls.first?.url) == pull.url) {
+                                    selected = pull.url
+                                }
                             }
                         }
                     }
@@ -119,12 +122,14 @@ struct Specimen: View {
 }
 
 private enum Fixtures {
-    static let pulls: [Pull] = ["Restore the selected tab", "Keep scroll position across reviews", "Refresh keyboard shortcuts"].enumerated().map { i, title in
-        fixture(["number": 804 + i, "title": title, "url": "https://example.com/org/atelier/pull/\(804 + i)", "state": "OPEN",
-                 "author": ["login": "avery"], "additions": 483 - i * 210, "deletions": i * 12,
+    static let pulls: [Pull] = [("avery", "Restore the selected tab", 2), ("sam", "Keep scroll position across reviews", 26),
+                                ("avery", "Refresh keyboard shortcuts", 50), ("sam", "Batch comments by thread", 3)].enumerated().map { i, item in
+        let (author, title, hours) = item
+        return fixture(["number": 804 + i, "title": title, "url": "https://example.com/org/atelier/pull/\(804 + i)", "state": "OPEN",
+                 "author": ["login": author], "additions": 483 - i * 210, "deletions": i * 12,
                  "baseRefName": i == 0 ? "main" : "review/ENG-\(709 + i)", "headRefName": "review/ENG-\(710 + i)", "isDraft": i == 2,
                  "reviewDecision": i == 0 ? "REVIEW_REQUIRED" : "APPROVED", "mergeStateStatus": "CLEAN",
-                 "updatedAt": Date.now.addingTimeInterval(-7200).ISO8601Format()])
+                 "updatedAt": Date.now.addingTimeInterval(-hours * 3600).ISO8601Format()])
     }
     static let description = """
     ## Summary

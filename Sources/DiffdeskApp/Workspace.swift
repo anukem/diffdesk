@@ -60,6 +60,10 @@ final class Workspace {
     var inspector = false
     var palette: PaletteMode?
     var filter = "To review"
+    var reviewFilter = ReviewFilter()
+    func filtered(_ pulls: [Pull]) -> [Pull] {
+        reviewFilter.apply(pulls, statuses: statuses)
+    }
     var inbox: [Pull] = []
     var requests = ReviewQueue(direct: [], combined: []) {
         didSet {
@@ -627,6 +631,7 @@ struct WorkspaceView: View {
                 } label: { Icon("line.3.horizontal.decrease") }
                     .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().hoverHighlight().help("More lists")
             }.padding(.horizontal, 2).frame(height: 32)
+            if space.filter == "To review" { filterControls }
             if let failure = space.failure { Text(failure).foregroundStyle(.red).textSelection(.enabled) }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 1) {
@@ -635,9 +640,9 @@ struct WorkspaceView: View {
                         Color.clear.frame(height: 6)
                     }
                     if space.filter == "To review" {
-                        requestGroup("Requested from you", space.requests.direct)
-                        requestGroup("Your teams", space.requests.teams)
-                        if !space.requests.reviewed.isEmpty { requestGroup("Reviewed by you", space.requests.reviewed) }
+                        authorGroup("Requested from you", space.filtered(space.requests.direct))
+                        authorGroup("Your teams", space.filtered(space.requests.teams))
+                        if !space.requests.reviewed.isEmpty { authorGroup("Reviewed by you", space.filtered(space.requests.reviewed)) }
                     } else if space.filter == "Graphite" {
                         ForEach(space.branches, id: \.self) { name in
                             Button {
@@ -663,22 +668,80 @@ struct WorkspaceView: View {
         }.padding(6).uiFont(size: 12)
             .task(id: space.filter + (space.filter == "Stack" ? space.current.session.sessionId : "")) { await space.refresh() }
     }
-    @ViewBuilder private func requestGroup(_ title: String, _ pulls: [Pull]) -> some View {
+    private func visible(_ member: String, keyPath: WritableKeyPath<ReviewFilter, Set<String>>) -> Binding<Bool> {
+        Binding(get: { !space.reviewFilter[keyPath: keyPath].contains(member) }, set: { shown in
+            if shown { space.reviewFilter[keyPath: keyPath].remove(member) }
+            else { space.reviewFilter[keyPath: keyPath].insert(member) }
+        })
+    }
+    private var filterControls: some View {
+        let authors = Set((space.requests.direct + space.requests.teams + space.requests.reviewed).map { $0.author?.login ?? "Unknown author" }).sorted()
+        return HStack(spacing: 6) {
+            TextField("Filter reviews", text: $space.reviewFilter.search)
+                .textFieldStyle(.roundedBorder).controlSize(.small)
+            if space.reviewFilter.active {
+                Button { space.reviewFilter = ReviewFilter() } label: { Icon("xmark.circle.fill") }
+                    .buttonStyle(.hover).foregroundStyle(.secondary).help("Clear filters")
+            }
+            Menu {
+                Toggle("Hide drafts", isOn: $space.reviewFilter.hideDrafts)
+                Section("Checks") {
+                    Toggle("Passing", isOn: visible("passing", keyPath: \.hiddenChecks))
+                    Toggle("Failing", isOn: visible("failing", keyPath: \.hiddenChecks))
+                    Toggle("Pending", isOn: visible("pending", keyPath: \.hiddenChecks))
+                    Toggle("No checks", isOn: visible("none", keyPath: \.hiddenChecks))
+                }
+                if !authors.isEmpty {
+                    Section("Authors") {
+                        ForEach(authors, id: \.self) { author in
+                            Toggle(author, isOn: visible(author, keyPath: \.hiddenAuthors))
+                        }
+                    }
+                }
+            } label: { Icon("slider.horizontal.3") }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().hoverHighlight()
+                .foregroundStyle(space.reviewFilter.active ? Color.accentColor : .secondary)
+                .help("Filter by checks and authors")
+        }.padding(.horizontal, 2)
+    }
+    @ViewBuilder private func groupHeader(_ title: String, count: Int) -> some View {
         let collapsed = collapsedGroups.contains(title)
-        SidebarSection(title, count: pulls.count, collapsed: Binding(get: { collapsed }, set: {
+        SidebarSection(title, count: count, collapsed: Binding(get: { collapsed }, set: {
             if $0 { collapsedGroups.insert(title) } else { collapsedGroups.remove(title) }
         }))
-        if !collapsed {
+    }
+    @ViewBuilder private func authorGroup(_ title: String, _ pulls: [Pull]) -> some View {
+        groupHeader(title, count: pulls.count)
+        if !collapsedGroups.contains(title) {
             if pulls.isEmpty && !space.loading && space.failure == nil {
                 Text("No pending requests").foregroundStyle(.secondary).padding(8)
             }
-            ForEach(pulls) { pull in entry(pull) }
+            ForEach(Remote.authorGroups(pulls), id: \.author) { group in
+                AuthorSubtitle(group.author, count: group.pulls.count)
+                ForEach(group.pulls) { pull in entry(pull) }
+            }
+            Color.clear.frame(height: 6)
+        }
+    }
+    @ViewBuilder private func requestGroup(_ title: String, _ pulls: [Pull]) -> some View {
+        groupHeader(title, count: pulls.count)
+        if !collapsedGroups.contains(title) {
+            if pulls.isEmpty && !space.loading && space.failure == nil {
+                Text("No pending requests").foregroundStyle(.secondary).padding(8)
+            }
+            ForEach(Remote.recentFirst(pulls)) { pull in entry(pull) }
             Color.clear.frame(height: 6)
         }
     }
     private func entry(_ pull: Pull) -> some View {
         PullRow(pull: pull, checks: space.statuses[pull.url]?.checks,
                 selected: space.current.session.source.pull?.url == pull.url) { space.open(pull) }
+            .contextMenu {
+                Button("Copy Graphite URL") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(pull.graphiteURL, forType: .string)
+                }
+            }
     }
 }
 

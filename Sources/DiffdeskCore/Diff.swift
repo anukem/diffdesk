@@ -162,6 +162,32 @@ package struct Change: Identifiable {
         return "lines-" + String(hash, radix: 16)
     }
 
+    package func oldLines(from newLines: [String]) -> [String] {
+        var result: [String] = []
+        var nextNew = 1
+        for hunk in hunks {
+            while nextNew < hunk.start, nextNew <= newLines.count {
+                result.append(newLines[nextNew - 1])
+                nextNew += 1
+            }
+            for row in hunk.rows {
+                switch row.kind {
+                case "deletion": result.append(row.text)
+                case "context":
+                    result.append(row.text)
+                    nextNew += 1
+                case "addition": nextNew += 1
+                default: break
+                }
+            }
+        }
+        while nextNew <= newLines.count {
+            result.append(newLines[nextNew - 1])
+            nextNew += 1
+        }
+        return result
+    }
+
     // Match src/lib/reviewState.ts, including JavaScript's UTF-16 hash input.
     package var fingerprint: String {
         var fields = [before ?? "null", after ?? "null", path, status, String(added),

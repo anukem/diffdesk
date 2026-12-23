@@ -1,3 +1,4 @@
+import AppKit
 import DiffdeskCore
 import DiffdeskDesign
 import SwiftUI
@@ -65,6 +66,8 @@ struct RepositoryViewer: View {
     @State private var error: String?
     @State private var search = ""
     @State private var target: Int?
+    @State private var delimiter: DelimiterMatch?
+    @State private var selectedDelimiter: DelimiterPosition?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -96,9 +99,11 @@ struct RepositoryViewer: View {
                                 if let error { Text(error).foregroundStyle(.secondary).padding() }
                                 else if lines.isEmpty { ProgressView().padding() }
                                 ForEach(lines.indices, id: \.self) { i in
+                                    let rowID = "line-\(i+1)"
                                     HStack(alignment: .top, spacing: 14) {
                                         Text(String(i+1)).foregroundStyle(.tertiary).frame(width: 48, alignment: .trailing)
-                                        Text(Syntax.paint(lines[i], palette: palette, links: true, line: i+1, mark: reader.trail.title))
+                                        Text(Syntax.paint(lines[i], palette: palette, links: true, line: i+1, mark: reader.trail.title,
+                                                          brackets: delimiter?.ranges(for: rowID) ?? [], delimiters: rowID))
                                             .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                                             .frame(maxWidth: .infinity, alignment: .leading)
                                             .padding(.trailing, 10)
@@ -143,6 +148,10 @@ struct RepositoryViewer: View {
                     }
                 }.environment(\.openURL, OpenURLAction { url in
                     guard url.scheme == "diffdesk" else { return .discarded }
+                    if let selection = Delimiters.selection(in: url) {
+                        selectDelimiter(selection.row, column: selection.column)
+                        return .handled
+                    }
                     reader.inspect(url, source: review.source, server: server)
                     return .handled
                 })
@@ -150,14 +159,29 @@ struct RepositoryViewer: View {
                 }
             }
         }.frame(maxWidth: .infinity, maxHeight: .infinity).background(.background)
+            .onReceive(NotificationCenter.default.publisher(for: NSTextView.didChangeSelectionNotification)) { notification in
+                if let selection = delimiterSelection(notification) {
+                    selectDelimiter(selection.row, column: selection.column)
+                }
+            }
             .onExitCommand {
                 if reader.chat { reader.chat = false } else if reader.symbol != nil { reader.clearSymbol() } else { reader.close() }
             }
     }
 
+    private func selectDelimiter(_ rowID: String, column: Int) {
+        let position = DelimiterPosition(row: rowID, column: column)
+        guard selectedDelimiter != position else { return }
+        selectedDelimiter = position
+        let rows = lines.enumerated().map { index, line in
+            Row(id: "line-\(index + 1)", raw: " " + line, old: nil, new: index + 1)
+        }
+        delimiter = Delimiters.match(in: rows, row: rowID, column: column)
+    }
+
     private func load(_ page: FileReader.Page) async {
         let source = review.source
-        lines = []; server = nil; error = nil; target = nil; search = ""
+        lines = []; server = nil; error = nil; target = nil; search = ""; delimiter = nil; selectedDelimiter = nil
         do {
             let text = try await Task.detached { try source.content(page.path) }.value
             try Task.checkCancellation()

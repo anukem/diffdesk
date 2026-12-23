@@ -1,3 +1,4 @@
+import AppKit
 import DiffdeskCore
 import DiffdeskDesign
 import SwiftUI
@@ -44,6 +45,10 @@ struct ReviewView: View {
             }.frame(width: width, height: geometry.size.height)
                 .environment(\.openURL, OpenURLAction { url in
                     guard url.scheme == "diffdesk" else { return .systemAction }
+                    if let selection = Delimiters.selection(in: url) {
+                        review.selectDelimiter(selection.row, column: selection.column)
+                        return .handled
+                    }
                     review.trail.follow(url.lastPathComponent, source: review.source)
                     return .handled
                 })
@@ -452,6 +457,10 @@ struct ReviewView: View {
                             }
                         }
                     }.shadow(color: .black.opacity(0.06), radius: 3, y: 2)
+                }
+            }.onReceive(NotificationCenter.default.publisher(for: NSTextView.didChangeSelectionNotification)) { notification in
+                if let selection = delimiterSelection(notification) {
+                    review.selectDelimiter(selection.row, column: selection.column)
                 }
             }.task(id: review.target) {
                 guard let target = review.target else { return }
