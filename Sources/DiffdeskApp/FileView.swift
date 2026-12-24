@@ -252,11 +252,15 @@ struct FileBody: View {
                 }
                 .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("diffRows"))
                 .updating($selection) { value, selected, _ in
-                    let rows = frames.rows(to: value.location.y, in: hunk, from: row, split: sideBySide)
+                    var rows = frames.rows(to: value.location.y, in: hunk, from: row, split: sideBySide)
+                    if abs(value.location.y - value.startLocation.y) < 5 { rows = [row] }
                     selected = Drag(ids: Set(rows.map(\.id)), ends: Set([rows.first?.id, rows.last?.id].compactMap { $0 }))
                 }
                 .onEnded { value in
-                    let rows = frames.rows(to: value.location.y, in: hunk, from: row, split: sideBySide)
+                    var rows = frames.rows(to: value.location.y, in: hunk, from: row, split: sideBySide)
+                    // A click can drift a few pixels. Threads and composers are dead zones no row owns, where
+                    // the nearest-row lookup can jump past them, so small movements stay on the pressed row.
+                    if abs(value.location.y - value.startLocation.y) < 5 { rows = [row] }
                     if NSEvent.modifierFlags.contains(.option) || review.commit != nil {
                         attach(rows)
                     } else if rows.count == 1, NSEvent.modifierFlags.contains(.shift) || review.rangeStart != nil {
