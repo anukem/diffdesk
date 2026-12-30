@@ -635,7 +635,8 @@ struct WorkspaceView: View {
             if let failure = space.failure { Text(failure).foregroundStyle(.red).textSelection(.enabled) }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 1) {
-                    if let pull = review.source.pull, ["Created", "All"].contains(space.filter) {
+                    if let pull = review.source.pull, ["Created", "All"].contains(space.filter),
+                       !space.inbox.contains(where: { $0.url == pull.url }) {
                         entry(pull)
                         Color.clear.frame(height: 6)
                     }
@@ -657,7 +658,7 @@ struct WorkspaceView: View {
                     } else {
                         if space.inbox.isEmpty && !space.loading { Text("No reviews").foregroundStyle(.secondary).padding(8) }
                         ForEach(["Ready to merge","In review","Open","Draft","Merged","Closed"], id: \.self) { group in
-                            let pulls = space.inbox.filter { space.group($0) == group && $0.url != review.source.pull?.url }
+                            let pulls = space.inbox.filter { space.group($0) == group }
                             if !pulls.isEmpty {
                                 requestGroup(group, pulls)
                             }
