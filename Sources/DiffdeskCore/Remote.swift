@@ -207,7 +207,7 @@ package struct PullStatus: Codable, Equatable {
 package struct Remote {
     package let root: String
     package init(_ root: String) { self.root = root }
-    private let fields = "number,title,url,state,headRefName,baseRefName,updatedAt,author,reviewDecision,isDraft,isCrossRepository"
+    private let fields = "number,title,url,state,headRefName,baseRefName,updatedAt,author,reviewDecision,isDraft,isCrossRepository,additions,deletions"
 
     func read<T: Decodable>(_ args: [String]) throws -> T {
         let result = try command("gh", args, root: root)
@@ -332,7 +332,7 @@ package struct Remote {
     }
 
     package func detail(_ number: Int) throws -> Pull {
-        try read(["pr", "view", "\(number)", "--json", fields + ",body,headRefOid,baseRefOid,statusCheckRollup,mergeStateStatus,createdAt,comments,additions,deletions,reviews"])
+        try read(["pr", "view", "\(number)", "--json", fields + ",body,headRefOid,baseRefOid,statusCheckRollup,mergeStateStatus,createdAt,comments,reviews"])
     }
     /// A pull request's revision and diff, fetched but not yet written to a session.
     package struct Prepared {
@@ -397,10 +397,10 @@ package struct Remote {
     }
     /// One pull request with the fields the stack list shows. Far quicker than listing the repository.
     package func stackEntry(_ number: Int) throws -> Pull {
-        try read(["pr", "view", "\(number)", "--json", fields + ",author,additions,deletions,reviews"])
+        try read(["pr", "view", "\(number)", "--json", fields + ",author,reviews"])
     }
     package func stackCandidates(_ repo: String) throws -> [Pull] {
-        try read(["pr", "list", "-R", repo, "--state", "open", "--limit", "5000", "--json", fields + ",author,additions,deletions"])
+        try read(["pr", "list", "-R", repo, "--state", "open", "--limit", "5000", "--json", fields + ",author"])
     }
     package func stack(_ pull: Pull) throws -> [Pull] {
         try Self.stack(pull, among: stackCandidates(pull.repo))

@@ -737,6 +737,7 @@ struct WorkspaceView: View {
         PullRow(pull: pull, checks: space.statuses[pull.url]?.checks,
                 selected: space.current.session.source.pull?.url == pull.url) { space.open(pull) }
             .contextMenu {
+                Button("Copy as link") { CopyLinks.copy([pull]) }
                 Button("Copy Graphite URL") {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(pull.graphiteURL, forType: .string)

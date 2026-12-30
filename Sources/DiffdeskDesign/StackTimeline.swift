@@ -5,12 +5,14 @@ package struct StackTimeline: View {
     let pulls: [Pull]
     let current: String?
     let refresh: (() -> Void)?
+    let copy: (() -> Void)?
     let open: (Pull) -> Void
 
-    package init(_ pulls: [Pull], current: String?, refresh: (() -> Void)? = nil, open: @escaping (Pull) -> Void) {
+    package init(_ pulls: [Pull], current: String?, refresh: (() -> Void)? = nil, copy: (() -> Void)? = nil, open: @escaping (Pull) -> Void) {
         self.pulls = pulls
         self.current = current
         self.refresh = refresh
+        self.copy = copy
         self.open = open
     }
 
@@ -23,6 +25,10 @@ package struct StackTimeline: View {
                 Spacer()
                 if let index = pulls.firstIndex(where: { $0.url == current }) {
                     Text(verbatim: "\(index + 1) of \(pulls.count)").foregroundStyle(.secondary)
+                }
+                if let copy {
+                    Button(action: copy) { Icon("link") }
+                        .buttonStyle(.hover).help("Copy stack as links")
                 }
                 if let refresh {
                     Button(action: refresh) { Icon("arrow.clockwise") }

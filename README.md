@@ -108,7 +108,8 @@ review requests the index has not caught up with. PR stack follows base/head
 branch names among up to 500 open PRs.
 
 The inbox shows one line per pull request: state icon, title, check state
-and age. Hover a row for its number. Right-click copies the Graphite URL.
+and age. Hover a row for its number. Right-click copies the Graphite URL, or the
+pull request as a link for Slack.
 "In review" means a person, not a bot,
 has reviewed. Merged and Closed start collapsed. All pull requests, Graphite
 and PR stack are in the filter menu. To review has its own filters:
@@ -163,7 +164,8 @@ In the diff, `j` and `k` scroll down and up, `gg` jumps to the top and `G`
 to the bottom. The keys are ignored while a text field has focus.
 
 Cmd-K opens quick actions, including approval and copying a branch name or
-Graphite PR link. Type a pull request number there, such as `123` or `#123`,
+Graphite PR link. Copy PR as link and Copy stack as links put linked titles with
+line counts on the clipboard, which paste into Slack with their formatting. Type a pull request number there, such as `123` or `#123`,
 and press Return to open that PR in a new tab. Cmd-P searches changed files. Use arrows and Return to
 select a result, or Escape to dismiss.
 

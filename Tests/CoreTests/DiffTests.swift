@@ -13,6 +13,7 @@ enum DiffTests {
         try testReactions()
         try testStack()
         try testRecentFirst()
+        try testPullLink()
         try testPatch()
         try testSession()
         try testGit()
@@ -317,6 +318,31 @@ enum DiffTests {
         link.queryItems = [URLQueryItem(name: "row", value: "file-0:hunk-0:line-1"), URLQueryItem(name: "column", value: "16")]
         let selection = link.url.flatMap { Delimiters.selection(in: $0) }
         precondition(selection?.row == "file-0:hunk-0:line-1" && selection?.column == 16)
+    }
+
+    static func testPullLink() throws {
+        func pull(_ number: Int, _ title: String, added: Int?, removed: Int?) throws -> Pull {
+            let counts = added.map { "\"additions\":\($0),\"deletions\":\(removed ?? 0)," } ?? ""
+            return try JSONDecoder().decode(Pull.self, from: Data("""
+            {"number":\(number),"title":"\(title)","url":"https://github.com/org/project/pull/\(number)",
+             \(counts)"headRefName":"head","baseRefName":"main","state":"OPEN","updatedAt":"2026-12-20T10:00:00Z",
+             "author":{"login":"sam"},"isDraft":false,"isCrossRepository":false}
+            """.utf8))
+        }
+        let pulls = try [pull(101, "fix: handle lost luggage", added: 128, removed: 37),
+                         pull(102, "feat: add retry button", added: 96, removed: 4)]
+        precondition(PullLink.markdown(pulls) == """
+            [#101 fix: handle lost luggage](https://github.com/org/project/pull/101) `+128/-37`
+            [#102 feat: add retry button](https://github.com/org/project/pull/102) `+96/-4`
+            """)
+        precondition(PullLink.html(pulls) == """
+            <a href="https://github.com/org/project/pull/101">#101 fix: handle lost luggage</a> <code>+128/-37</code><br><a href="https://github.com/org/project/pull/102">#102 feat: add retry button</a> <code>+96/-4</code>
+            """)
+        // Missing counts leave no code suffix; ampersands in a title are escaped in HTML only.
+        let uncounted = try [pull(9, "this & that", added: nil, removed: nil)]
+        precondition(PullLink.markdown(uncounted) == "[#9 this & that](https://github.com/org/project/pull/9)")
+        precondition(PullLink.html(uncounted) == #"<a href="https://github.com/org/project/pull/9">#9 this &amp; that</a>"#)
+        print("Passed pull link checks")
     }
 
     static func testPatch() throws {

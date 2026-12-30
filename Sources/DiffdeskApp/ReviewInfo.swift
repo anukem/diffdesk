@@ -78,6 +78,11 @@ struct ReviewInfo: View {
                         HStack(spacing: 6) {
                             Text("Files reviewed").font(family.font(size: space.scaled(12), weight: .semibold))
                             Text("\(review.viewed.count) / \(review.files.count)").uiFont(size: 10).foregroundStyle(.secondary)
+                            if review.files.contains(where: \.isTest) {
+                                let code = review.files.filter { !$0.isTest }
+                                Delta(added: code.reduce(0) { $0 + $1.added }, removed: code.reduce(0) { $0 + $1.removed })
+                                    .fixedSize().help("Lines changed outside test files")
+                            }
                             Spacer()
                             chevron(filesOpen)
                         }.frame(minHeight: 22).contentShape(Rectangle())

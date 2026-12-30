@@ -106,6 +106,14 @@ struct QuickActions: View {
                     review.perform(.review("APPROVE", review.draft))
                 })
             }
+            actions.append(Item("Copy PR as link", "link", "Paste links into Slack · #\(pull.number)") {
+                CopyLinks.copy([pull])
+            })
+            if space.stack.count > 1 {
+                actions.append(Item("Copy stack as links", "square.stack", "\(space.stack.count) pull requests") {
+                    CopyLinks.copy(space.stack)
+                })
+            }
             actions.append(Item("Copy branch name", "arrow.triangle.branch", pull.headRefName) {
                 copy(pull.headRefName)
             })
