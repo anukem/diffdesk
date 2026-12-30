@@ -3,9 +3,8 @@ import DiffdeskCore
 import DiffdeskDesign
 import SwiftUI
 
-@main
-enum Diffdesk {
-    @MainActor static func main() {
+package enum Diffdesk {
+    @MainActor package static func main() {
         let app = NSApplication.shared
         let delegate = Delegate()
         app.delegate = delegate

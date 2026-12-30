@@ -9,9 +9,10 @@ let package = Package(
         .target(name: "DiffdeskCore"),
         .executableTarget(name: "Launcher", dependencies: ["DiffdeskCore"]),
         .target(name: "DiffdeskDesign", dependencies: ["DiffdeskCore"], resources: [.copy("Fonts")]),
-        .executableTarget(name: "DiffdeskApp", dependencies: ["DiffdeskCore", "DiffdeskDesign"]),
+        .target(name: "DiffdeskAppCore", dependencies: ["DiffdeskCore", "DiffdeskDesign"], path: "Sources/DiffdeskApp"),
+        .executableTarget(name: "DiffdeskApp", dependencies: ["DiffdeskAppCore"], path: "Sources/DiffdeskAppMain"),
         .executableTarget(name: "DesignCatalog", dependencies: ["DiffdeskCore", "DiffdeskDesign"],
                           resources: [.copy("DesignRules.md")]),
-        .executableTarget(name: "CoreTests", dependencies: ["DiffdeskCore", "DiffdeskDesign"], path: "Tests/CoreTests")
+        .executableTarget(name: "CoreTests", dependencies: ["DiffdeskCore", "DiffdeskDesign", "DiffdeskAppCore"], path: "Tests/CoreTests")
     ]
 )

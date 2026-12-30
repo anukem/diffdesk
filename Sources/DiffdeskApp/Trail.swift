@@ -190,7 +190,7 @@ struct TrailView: View {
         let trimmed = String(line.text.dropFirst(indent))
         if indent > 0 { code.removeSubrange(code.startIndex..<code.characters.dropFirst(indent).startIndex) }
         return HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Button(String(line.line)) { review.reader.open(line.path, line: line.line) }
+            Button(String(line.line)) { review.explore(line.path, line: line.line) }
                 .buttonStyle(.hover).foregroundStyle(current ? Color.primary : .secondary)
                 .frame(minWidth: 35, alignment: .trailing).fixedSize()
                 .help("Open \(line.path) at line \(line.line)")

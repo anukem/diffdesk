@@ -4,15 +4,15 @@ import DiffdeskDesign
 import SwiftUI
 
 @MainActor @Observable
-final class FileReader {
-    struct Page: Identifiable {
-        let id = UUID()
-        let path: String
-        var line: Int
+package final class FileReader {
+    package struct Page: Identifiable {
+        package let id = UUID()
+        package let path: String
+        package var line: Int
     }
     var paths: [String]?
     var history: [Page] = []
-    var current: Page? { history.last }
+    package var current: Page? { history.last }
     var symbol: String?
     /// Whether the side panel shows Chat instead of References.
     var chat = false
@@ -21,7 +21,7 @@ final class FileReader {
     var inspecting = false
     private var lookup: Task<Void, Never>?
 
-    func open(_ path: String, line: Int = 1) {
+    package func open(_ path: String, line: Int = 1) {
         clearSymbol()
         history.append(Page(path: path, line: line))
     }

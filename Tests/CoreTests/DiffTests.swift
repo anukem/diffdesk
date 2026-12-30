@@ -1,3 +1,4 @@
+import DiffdeskAppCore
 import DiffdeskCore
 import DiffdeskDesign
 import Foundation
@@ -14,6 +15,7 @@ enum DiffTests {
         try testStack()
         try testRecentFirst()
         try testPullLink()
+        try await testReferenceNavigation()
         try testPatch()
         try testSession()
         try testGit()
@@ -343,6 +345,27 @@ enum DiffTests {
         precondition(PullLink.markdown(uncounted) == "[#9 this & that](https://github.com/org/project/pull/9)")
         precondition(PullLink.html(uncounted) == #"<a href="https://github.com/org/project/pull/9">#9 this &amp; that</a>"#)
         print("Passed pull link checks")
+    }
+
+    /// A line number in References opens the repository viewer even when the file is part of the diff,
+    /// where symbol navigation jumps inside the diff. Regression: routing line numbers through `navigate`
+    /// leaves the viewer closed for diff rows, so the file can not be explored.
+    @MainActor static func testReferenceNavigation() throws {
+        let patch = "diff --git a/foo b/foo\n--- a/foo\n+++ b/foo\n@@ -1,3 +1,3 @@\n first\n-old\n+new\n third\n"
+        func review() throws -> Review {
+            let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+            return try Review(Session(source: Source(), options: Options(), patch: patch, home: dir))
+        }
+        // Line 2 is visible in the diff, so navigation stays inside it: the viewer never opens.
+        let jumped = try review()
+        precondition(jumped.files.contains { $0.path == "foo" })
+        jumped.navigate("foo", line: 2)
+        precondition(jumped.target != nil && jumped.reader.current == nil)
+        // A line number click opens the whole file at that line in the same situation.
+        let explored = try review()
+        explored.explore("foo", line: 2)
+        precondition(explored.reader.current?.path == "foo" && explored.reader.current?.line == 2)
+        print("Passed reference navigation checks")
     }
 
     static func testPatch() throws {

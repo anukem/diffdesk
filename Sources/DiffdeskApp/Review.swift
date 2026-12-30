@@ -22,14 +22,14 @@ func delimiterSelection(_ notification: Notification) -> (row: String, column: I
 }
 
 @MainActor @Observable
-final class Review {
+package final class Review {
     let session: Session
     let commits: [String]
     var source: Source
-    var files: [Change] = []
+    package var files: [Change] = []
     var highlights = Highlights([])
     var trail = Trail()
-    var reader = FileReader()
+    package var reader = FileReader()
     var assistant = Assistant()
     /// Files outside the change that it uses or that use it. Nil while tracing.
     var dependencies: [Dependency]?
@@ -94,11 +94,11 @@ final class Review {
     var query = ""
     var hits: [(file: String, row: String)] = []
     var index = 0
-    var target: String?
+    package var target: String?
     var activeFile: String?
     var currentHit: String? { hits.isEmpty ? nil : hits[index].row }
 
-    init(_ session: Session, cache: ReviewCache? = nil) throws {
+    package init(_ session: Session, cache: ReviewCache? = nil) throws {
         self.session = session
         source = session.source
         draft = try Draft(session)
@@ -204,13 +204,18 @@ final class Review {
     /// Navigates to a symbol's line: inside the diff when the file is part of the change and the line is
     /// visible there, so references in changed files never hide the diff. Everything else opens in the
     /// repository viewer.
-    func navigate(_ path: String, line: Int) {
+    package func navigate(_ path: String, line: Int) {
         if let file = files.first(where: { $0.path == path }),
            let row = (file.hunks.flatMap(\.rows) + contextRows(file)).first(where: { $0.new == line }) {
             jump(file.id, row.id)
         } else {
             reader.open(path, line: line)
         }
+    }
+    /// Opens a file in the repository viewer even when it is part of the diff. Reference line numbers use
+    /// this, so exploring code always shows the whole file, where `navigate` would jump inside the diff.
+    package func explore(_ path: String, line: Int) {
+        reader.open(path, line: line)
     }
     func search(_ direction: Int = 0) {
         if direction == 0 {
