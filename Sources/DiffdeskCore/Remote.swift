@@ -209,9 +209,20 @@ package struct Remote {
     package init(_ root: String) { self.root = root }
     private let fields = "number,title,url,state,headRefName,baseRefName,updatedAt,author,reviewDecision,isDraft,isCrossRepository,additions,deletions"
 
-    func read<T: Decodable>(_ args: [String]) throws -> T {
-        let result = try command("gh", args, root: root)
+    package func read<T: Decodable>(_ args: [String]) throws -> T {
+        let result = try gh(args)
         return try JSONDecoder().decode(T.self, from: Data(result.utf8))
+    }
+    /// Runs a read-only gh query, retrying once when GitHub's edge answers 5xx. Search-backed
+    /// queries hit that often enough, and a refresh fires several at once, that one retry
+    /// hides most of the failures. Only reads go through here, so a retry cannot repeat a write.
+    private func gh(_ args: [String]) throws -> String {
+        do {
+            return try command("gh", args, root: root)
+        } catch let error as Failure where error.errorDescription?.contains("HTTP 5") == true {
+            Thread.sleep(forTimeInterval: 2)
+            return try command("gh", args, root: root)
+        }
     }
     package func reviewQueue() async throws -> ReviewQueue {
         // A busy team can fill the combined result before any direct requests appear.
@@ -270,7 +281,7 @@ package struct Remote {
     private static var cachedLogin: String?
     private var login: String? {
         if let cached = Remote.cachedLogin { return cached }
-        guard let output = try? command("gh", ["api", "user", "--jq", ".login"], root: root) else { return nil }
+        guard let output = try? gh(["api", "user", "--jq", ".login"]) else { return nil }
         let found = output.trimmingCharacters(in: .whitespacesAndNewlines)
         if !found.isEmpty { Remote.cachedLogin = found }
         return found.isEmpty ? nil : found
@@ -287,7 +298,7 @@ package struct Remote {
                     "p\($0.number):pullRequest(number:\($0.number)){commits(last:1){nodes{commit{statusCheckRollup{state}}}} latestReviews(first:20){nodes{author{__typename}}}}"
                 }.joined(separator: " ")
                 let query = "query($owner:String!,$name:String!){repository(owner:$owner,name:$name){\(fields)}}"
-                let output = try command("gh", ["api", "graphql", "-f", "query=\(query)", "-f", "owner=\(name[0])", "-f", "name=\(name[1])"], root: root)
+                let output = try gh(["api", "graphql", "-f", "query=\(query)", "-f", "owner=\(name[0])", "-f", "name=\(name[1])"])
                 let found = Remote.statuses(from: Data(output.utf8))
                 for pull in batch { result[pull.url] = found[pull.number] }
             }
@@ -391,8 +402,8 @@ package struct Remote {
         }
         """
         let parts = pull.repo.components(separatedBy: "/")
-        let result = try command("gh", ["api","graphql","--paginate","-f","query=\(query)","-f","owner=\(parts[0])",
-                                        "-f","repo=\(parts[1])","-F","number=\(pull.number)","--jq",".data.repository.pullRequest.reviewThreads.nodes[] | @json"], root: root)
+        let result = try gh(["api","graphql","--paginate","-f","query=\(query)","-f","owner=\(parts[0])",
+                                        "-f","repo=\(parts[1])","-F","number=\(pull.number)","--jq",".data.repository.pullRequest.reviewThreads.nodes[] | @json"])
         return try result.split(separator: "\n").map { try JSONDecoder().decode(ThreadInfo.self, from: Data($0.utf8)) }
     }
     /// One pull request with the fields the stack list shows. Far quicker than listing the repository.

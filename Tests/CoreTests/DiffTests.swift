@@ -15,6 +15,7 @@ enum DiffTests {
         try testStack()
         try testRecentFirst()
         try testPullLink()
+        try testGitHubRetry()
         try testReferenceNavigation()
         try testPatch()
         try testSession()
@@ -370,6 +371,32 @@ enum DiffTests {
         explored.explore("foo", line: 2)
         precondition(explored.reader.current?.path == "foo" && explored.reader.current?.line == 2)
         print("Passed reference navigation checks")
+    }
+
+    /// A gh query retried once after a 5xx answer succeeds when the failure is transient.
+    static func testGitHubRetry() throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let script = """
+        #!/bin/sh
+        count=$(cat \"\(dir.path)/count\" 2>/dev/null || echo 0)
+        echo $((count + 1)) > \"\(dir.path)/count\"
+        if [ "$count" -lt 1 ]; then
+            echo "HTTP 502: 502 Bad Gateway (https://api.github.com/graphql)" >&2
+            exit 1
+        fi
+        echo '[{"number":1}]'
+        """
+        try script.write(to: dir.appending(path: "gh"), atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dir.appending(path: "gh").path)
+        setenv("PATH", dir.path + ":" + (ProcessInfo.processInfo.environment["PATH"] ?? ""), 1)
+        struct Row: Decodable { let number: Int }
+        let rows: [Row] = try Remote(dir.path).read(["pr", "list"])
+        precondition(rows[0].number == 1)
+        let attempts = try String(contentsOf: dir.appending(path: "count"), encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+        precondition(attempts == "2")
+        print("Passed GitHub retry checks")
     }
 
     static func testPatch() throws {
