@@ -15,7 +15,7 @@ enum DiffTests {
         try testStack()
         try testRecentFirst()
         try testPullLink()
-        try await testReferenceNavigation()
+        try testReferenceNavigation()
         try testPatch()
         try testSession()
         try testGit()
@@ -37,6 +37,10 @@ enum DiffTests {
         print("Passed patch, session, Git, symbol and highlight checks")
         if CommandLine.arguments.count == 3, let number = Int(CommandLine.arguments[2]) {
             let remote = Remote(CommandLine.arguments[1])
+            if let prepared = try? remote.prepare(number) {
+                let files = Source.readingOrder(Change.parse(prepared.patch))
+                for file in files { print((file.isTest ? "test  " : "code  ") + file.path) }
+            }
             let pr = try remote.detail(number)
             let threads = try remote.threads(pr)
             let inbox = try remote.inbox("Created")
